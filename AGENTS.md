@@ -27,6 +27,13 @@ Portable NoFlo implementation of the Volvelle reader-bundle content gateway: the
 - Do not publish releases or bump versions on your own initiative.
 - Do not commit the `fbp.json` manifest cache.
 
+## Graph conventions
+
+- Spool **route** and **schema** are different names: route `fetch` drains `spool/out/fetch/` while the job schema is `reader/fetch` (docs/reader.md §9.1). Never latch one into the other.
+- Graph files follow `docs/file_formats.md` §4.4 (FBP DSL): `#` comments, single-quoted IIP literals, `INPORT=Node.PORT:PUBLIC` exports, no layout coordinates.
+- Drive graphs in tests the way `@noflo/fbp-spec-runner` drives fixtures: `noflo.createNetwork(graph, { componentLoader, delay: true })`, then `connect()`, `start()`, and sockets attached to the inner component ports resolved through `graph.exports()`. Do not load a graph as a subgraph component and post to its exported ports — delivery through that wrapper is not reliable.
+- Components that touch the filesystem or DNS take their port via `createComponent({ fs | lookup })`; `getComponent()` binds the real default. Tests inject `MemoryFs` and stub resolvers.
+
 ## Commits
 
 In this repository coding agents _are_ allowed to make commits. Each commit must be atomic, keep the build green, and the commit message must be a short clear single-liner.

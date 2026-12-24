@@ -6,6 +6,13 @@ import { MemoryFs } from "../lib/fs-port.js";
 export { MemoryFs };
 
 /**
+ * A test-side assembly message: free-form fields with the error
+ * accumulator.
+ *
+ * @typedef {{ errors: Error[], [key: string]: any }} TestMsg
+ */
+
+/**
  * Attach sockets to every inport and outport, collecting outgoing data
  * IPs per outport name.
  *

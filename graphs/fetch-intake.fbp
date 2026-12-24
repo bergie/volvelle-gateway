@@ -1,0 +1,25 @@
+# Fetch-job intake line (volvelle-gateway prototype)
+#
+# Drains device-enqueued fetch jobs from spool/out/fetch (docs/reader.md
+# §9.1, schema reader/fetch), lifts each record into an assembly message,
+# canonicalizes the URL and computes url_hash (reader.md §4), applies the
+# content-sync SSRF guard (profiles/content-sync.md §6), and looks up the
+# pool object's meta (§3.3) so downstream routing can branch
+# "already pooled" from "new". The fetcher stage consumes the result.
+#
+# FBP DSL. Components resolve from the local library (volvelle-gateway/*)
+# and @noflo/core; watch/pool ports are fs-injectable for tests.
+
+INPORT=Watch.POLL:POLL
+OUTPORT=PoolLookup.OUT:OUT
+
+# Route `fetch` (spool/out/fetch/, reader.md §9.1); the job schema is
+# `reader/fetch` and is latched separately.
+'fetch' -> PORT Watch(volvelle-gateway/Watch)
+'reader/fetch' -> SCHEMA Watch(volvelle-gateway/Watch)
+Watch RECORD -> IN RecordToMsg(volvelle-gateway/RecordToMsg)
+Watch ERROR -> IN Drop(core/Drop)
+Watch EMPTY -> IN Drop(core/Drop)
+RecordToMsg OUT -> IN NormalizeUrl(volvelle-gateway/NormalizeUrl)
+NormalizeUrl OUT -> IN GuardUrl(volvelle-gateway/GuardUrl)
+GuardUrl OUT -> IN PoolLookup(volvelle-gateway/PoolLookup)
