@@ -14,6 +14,11 @@ Portable NoFlo implementation of the Volvelle reader-bundle content gateway: the
 - The spool message grammar is owned by `docs/components.md` §4 of the volvelle repository. The Content Sync profile, custody lifecycle, and gateway store semantics are owned by the rrcp repository. This repository implements those contracts and never redefines them.
 - Cross-referenced section numbers are load-bearing. When the owning spec moves, update the references here in the same commit.
 
+## Provenance & parity
+
+- `lib/` files are ports from the volvelle web platform (`platform/web/noflo/lib/`), kept verbatim except a minimal annotation-only delta where this repository's strict `checkJs` demands it (three casts in `msgfile.js`). Keep the delta minimal; behavior fixes land in the platform first, then port here.
+- `mailbox/Watch` and `mailbox/Publish` implement docs/components.md §4 and are modernizations of the platform's `components/mailbox/*` onto the `@noflo/assembly` Component base. No filesystem, watch, or poll library exists in the noflo org (checked 2026-12), so the spool bridge is in-repo code; test vectors stay in parity with the platform's `platform/web/test/mailbox.test.mjs`.
+
 ## Development
 
 - Node.js >= 22. `npm test` runs type checks, Biome lint, fbp-spec datasheets, and node:test suites.
