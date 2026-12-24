@@ -1,0 +1,40 @@
+%rec: FbpSpec
+Topic: volvelle-gateway/NormalizeUrl
+
+Case: Lowercases scheme and host and strips the trailing slash
+Send-in: {"errors":[],"url":"HTTPS://Example.COM/Path/"}
+Expect-out: path $.url equals https://example.com/Path
+Expect-out: path $.url_hash equals 950238c768c0d043
+Expect-out: path $.errors equals []
+
+Case: Strips the fragment
+Send-in: {"errors":[],"url":"https://example.com/wiki/A#cite_note-1"}
+Expect-out: path $.url equals https://example.com/wiki/A
+Expect-out: path $.url_hash equals 50ac440d5cf9e5dc
+Expect-out: path $.errors equals []
+
+Case: Strips tracking parameters and keeps the rest in order
+Send-in: {"errors":[],"url":"https://example.com/post?utm_source=hn&id=42&fbclid=abc"}
+Expect-out: path $.url equals https://example.com/post?id=42
+Expect-out: path $.url_hash equals 38b08a0ee591775f
+Expect-out: path $.errors equals []
+
+Case: Keeps the root path slash
+Send-in: {"errors":[],"url":"https://example.com/"}
+Expect-out: path $.url equals https://example.com/
+Expect-out: path $.url_hash equals 0c8b41cfdcb3c914
+Expect-out: path $.errors equals []
+
+Case: Lowercases gemini hosts and converges spellings on one hash
+Send-in: {"errors":[],"url":"gemini://Example.COM/docs/guide.gmi"}
+Expect-out: path $.url equals gemini://example.com/docs/guide.gmi
+Expect-out: path $.url_hash equals 1728e5aeddeab4ed
+Expect-out: path $.errors equals []
+
+Case: Records a validation failure for a non-string URL
+Send-in: {"errors":[],"url":42}
+Expect-out: path $.errors[0].message equals msg.url is not a string: 42
+
+Case: Records a parse failure for an invalid URL
+Send-in: {"errors":[],"url":"not a url"}
+Expect-out: path $.errors[0].message contains Invalid URL

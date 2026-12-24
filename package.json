@@ -1,0 +1,42 @@
+{
+  "name": "volvelle-gateway",
+  "description": "Volvelle content gateway: the reader bundle's deferred-fetch pipeline, feed poller, and ingest as portable NoFlo assemblies",
+  "version": "0.1.0",
+  "keywords": [
+    "noflo",
+    "volvelle",
+    "rrcp",
+    "reticulum",
+    "ecosystem:noflo"
+  ],
+  "license": "EUPL-1.2",
+  "author": "Henri Bergius <henri.bergius@iki.fi>",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "noflo": {
+    "icon": "download"
+  },
+  "dependencies": {
+    "@noflo/assembly": "^2.0.0-alpha.17",
+    "@noflo/assembly-utils": "^2.0.0-alpha.17",
+    "@noflo/core": "^2.0.0-alpha.1",
+    "@noflo/noflo": "^2.0.0-alpha.17"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.0.0",
+    "@noflo/fbp-spec-runner": "^2.0.0-alpha.17",
+    "@noflo/loader-node": "^2.0.0-alpha.17",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.0.0"
+  },
+  "scripts": {
+    "lint": "npx @biomejs/biome check --use-editorconfig=true components/ test/",
+    "format": "npx @biomejs/biome check --use-editorconfig=true --write components/ test/",
+    "types": "tsc -p tsconfig.json",
+    "test:node": "node --test --test-force-exit --test-timeout 60000 test/*.test.js",
+    "test": "npm run types && npm run lint && npm run test:node"
+  }
+}
