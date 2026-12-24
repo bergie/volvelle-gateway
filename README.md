@@ -12,10 +12,18 @@ The pipeline is a set of NoFlo assemblies. It runs on Node.js 22 or later, on Ra
 
     npm test
 
+## Run
+
+    npm start -- <working-root> [--interval-ms <ms>]
+
+The gateway boots the fetch-intake graph over the working root and drains `spool/out/fetch` on an interval. Write reader.md §9.1 job files (schema `reader/fetch`) into `<root>/spool/out/fetch/` and watch the log.
+
 ## Layout
 
+- `bin/` — runnable entry point
 - `components/` — NoFlo assembly components
 - `graphs/` — NoFlo graphs
+- `lib/` — codecs and the filesystem port
 - `spec/` — fbp-spec datasheets (`.rec`)
 - `test/` — node:test suites
 

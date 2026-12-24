@@ -18,3 +18,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `mailbox/RecordToMsg` adapter: lifts a spool record map into an Assembly Line message
 - `lib/ndb.js`: `key=value` record codec for the canonical content store (duplicate keys first-wins, `#` comments)
 - `graphs/fetch-intake.fbp`: the fetch-job intake line — Watch(route `fetch`, schema `reader/fetch`) → RecordToMsg → NormalizeUrl → GuardUrl → PoolLookup — driven in tests through `noflo.createNetwork` on the graph's export map
+- `bin/gateway.js`: runnable entry point (`npm start -- <working-root> [--interval-ms <ms>]`): boots the intake graph over a working root, drains `spool/out/fetch` on an interval, and logs drained jobs with their canonical URL, `url_hash`, pool state, and SSRF verdict. The fetcher stage after PoolLookup is the next slice

@@ -1,0 +1,139 @@
+#!/usr/bin/env node
+
+// volvelle-gateway - Volvelle content gateway pipeline
+// SPDX-License-Identifier: EUPL-1.2
+//
+// Gateway entry point: boots the fetch-intake graph (graphs/
+// fetch-intake.fbp) over a working root and drains spool/out/fetch on an
+// interval. This is the prototype skeleton: the fetcher stage after
+// PoolLookup is the next slice.
+//
+// Usage: node bin/gateway.js [working-root] [--interval-ms <ms>]
+
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createNodeModulesRegistry, loadGraphFile } from "@noflo/loader-node";
+import * as noflo from "@noflo/noflo";
+import { createComponent as createGuard } from "../components/fetch/GuardUrl.js";
+import { createComponent as createWatch } from "../components/mailbox/Watch.js";
+import { createComponent as createPoolLookup } from "../components/store/PoolLookup.js";
+import { NodeFs } from "../lib/node-fs.js";
+
+const moduleDir = fileURLToPath(new URL("..", import.meta.url));
+
+/**
+ * @param {string[]} argv
+ */
+function parseArgs(argv) {
+  let root = join(process.cwd(), "var");
+  let intervalMs = 2000;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--interval-ms") {
+      intervalMs = Number.parseInt(argv[++i] ?? "", 10);
+      if (!Number.isSafeInteger(intervalMs) || intervalMs <= 0) {
+        console.error("gateway: --interval-ms needs a positive integer");
+        process.exit(2);
+      }
+    } else if (!arg.startsWith("-")) {
+      root = resolve(arg);
+    } else {
+      console.error(`gateway: unknown option ${arg}`);
+      process.exit(2);
+    }
+  }
+  return { root, intervalMs };
+}
+
+const { root, intervalMs } = parseArgs(process.argv.slice(2));
+const fs = new NodeFs(root);
+console.log(`gateway: working root ${root}`);
+console.log(`gateway: polling spool/out/fetch every ${intervalMs}ms`);
+
+const registry = await createNodeModulesRegistry(moduleDir, {});
+const loader = new noflo.ComponentLoader({ registry });
+loader.registerComponent("volvelle-gateway", "Watch", {
+  getComponent: () => createWatch({ fs }),
+});
+loader.registerComponent("volvelle-gateway", "PoolLookup", {
+  getComponent: () => createPoolLookup({ fs }),
+});
+// The prototype resolver: real DNS. The SSRF guard refuses private and
+// loopback ranges before any future fetch stage connects.
+loader.registerComponent("volvelle-gateway", "GuardUrl", {
+  getComponent: () => createGuard(),
+});
+
+const graph = await loadGraphFile(join(moduleDir, "graphs/fetch-intake.fbp"));
+const network = await noflo.createNetwork(graph, {
+  componentLoader: loader,
+  delay: true,
+});
+
+/** @type {Map<string, { node: string, port: string }>} */
+const inExports = new Map();
+/** @type {Map<string, { node: string, port: string }>} */
+const outExports = new Map();
+for (const exp of graph.exports()) {
+  if (exp.direction === "inport") inExports.set(exp.public, exp.internal);
+  if (exp.direction === "outport") outExports.set(exp.public, exp.internal);
+}
+
+await network.connect();
+await network.start();
+
+/**
+ * Attach a socket to an exported port.
+ *
+ * @param {Map<string, { node: string, port: string }>} exports
+ * @param {"in"|"out"} direction
+ * @param {string} publicName
+ * @returns {import("@noflo/noflo").internalSocket.InternalSocket}
+ */
+function attachExport(exports, direction, publicName) {
+  const internal = /** @type {{ node: string, port: string }} */ (
+    exports.get(publicName)
+  );
+  const process = /** @type {any} */ (network.getNode(internal.node));
+  const ports =
+    direction === "in" ? process.component.inPorts : process.component.outPorts;
+  const socket = noflo.internalSocket.createSocket();
+  ports.ports[internal.port].attach(socket);
+  return socket;
+}
+
+const poll = attachExport(inExports, "in", "poll");
+const out = attachExport(outExports, "out", "out");
+out.addEventListener(
+  "ip",
+  /** @param {CustomEvent} event */ (event) => {
+    const ip = /** @type {import("@noflo/noflo").IP} */ (event.detail);
+    if (ip.type !== "data") return;
+    const msg = /** @type {Record<string, any>} */ (ip.data);
+    const failures = /** @type {Error[]} */ (msg.errors ?? []);
+    if (failures.length > 0) {
+      for (const error of failures) {
+        console.log(`gateway: job ${msg.seq} rejected: ${error.message}`);
+      }
+      return;
+    }
+    const pooled = msg.pooled ? `rev ${msg.pooled.rev}` : "new";
+    console.log(
+      `gateway: job ${msg.seq} ${msg.kind ?? "article"} ${msg.url} url_hash=${msg.url_hash} pool=${pooled} safe=${msg.url_safe}`,
+    );
+  },
+);
+
+const timer = setInterval(() => {
+  poll.post(new noflo.IP("data", null));
+}, intervalMs);
+
+const shutdown = () => {
+  clearInterval(timer);
+  network
+    .stop()
+    .catch(() => {})
+    .finally(() => process.exit(0));
+};
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);
