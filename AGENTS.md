@@ -32,7 +32,8 @@ Portable NoFlo implementation of the Volvelle reader-bundle content gateway: the
 - Spool **route** and **schema** are different names: route `fetch` drains `spool/out/fetch/` while the job schema is `reader/fetch` (docs/reader.md §9.1). Never latch one into the other.
 - Graph files follow `docs/file_formats.md` §4.4 (FBP DSL): `#` comments, single-quoted IIP literals, `INPORT=Node.PORT:PUBLIC` exports, no layout coordinates.
 - Drive graphs in tests the way `@noflo/fbp-spec-runner` drives fixtures: `noflo.createNetwork(graph, { componentLoader, delay: true })`, then `connect()`, `start()`, and sockets attached to the inner component ports resolved through `graph.exports()`. Do not load a graph as a subgraph component and post to its exported ports — delivery through that wrapper is not reliable.
-- Components that touch the filesystem or DNS take their port via `createComponent({ fs | lookup })`; `getComponent()` binds the real default. Tests inject `MemoryFs` and stub resolvers.
+- Components that touch the filesystem, DNS, or HTTP take their port via `createComponent({ fs | lookup | transport })`; `getComponent()` binds the real default. Tests inject `MemoryFs` and stub transports.
+- The `@noflo/assembly` base **skips `relay()` for messages that already carry errors** (the validation gate). A component that must act on error-carrying messages — a terminal reducer like `fetch/Completion` — uses `processMessage` instead.
 
 ## Commits
 

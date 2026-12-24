@@ -1,17 +1,18 @@
-# Fetch-job intake line (volvelle-gateway prototype)
+# Fetch-job intake + fulfillment line (volvelle-gateway prototype)
 #
 # Drains device-enqueued fetch jobs from spool/out/fetch (docs/reader.md
-# §9.1, schema reader/fetch), lifts each record into an assembly message,
-# canonicalizes the URL and computes url_hash (reader.md §4), applies the
-# content-sync SSRF guard (profiles/content-sync.md §6), and looks up the
-# pool object's meta (§3.3) so downstream routing can branch
-# "already pooled" from "new". The fetcher stage consumes the result.
+# §9.1, route `fetch`, schema `reader/fetch`), lifts each record into an
+# assembly message, canonicalizes the URL and computes url_hash
+# (reader.md §4), applies the content-sync SSRF guard (§6), looks up the
+# pool meta (§3.3), conditionally fetches with BonBon negotiation
+# (§3.2, §3.3), gates the result (reader.md §9.3.1), stores gated bodies
+# with a rev bump (§3.2), and publishes a completion record to
+# spool/in/fetch for the origin device.
 #
-# FBP DSL. Components resolve from the local library (volvelle-gateway/*)
-# and @noflo/core; watch/pool ports are fs-injectable for tests.
-
-INPORT=Watch.POLL:POLL
-OUTPORT=PoolLookup.OUT:OUT
+# FBP DSL per docs/file_formats.md §4.4. Components resolve from the
+# local library (volvelle-gateway/*) and @noflo/core; the watch, pool,
+# and publish ports are fs-injectable and the transport is injectable
+# for tests.
 
 # Route `fetch` (spool/out/fetch/, reader.md §9.1); the job schema is
 # `reader/fetch` and is latched separately.
@@ -23,3 +24,15 @@ Watch EMPTY -> IN Drop(core/Drop)
 RecordToMsg OUT -> IN NormalizeUrl(volvelle-gateway/NormalizeUrl)
 NormalizeUrl OUT -> IN GuardUrl(volvelle-gateway/GuardUrl)
 GuardUrl OUT -> IN PoolLookup(volvelle-gateway/PoolLookup)
+PoolLookup OUT -> IN HttpFetch(volvelle-gateway/HttpFetch)
+HttpFetch OUT -> IN QualityGate(volvelle-gateway/QualityGate)
+QualityGate OUT -> IN PoolRegister(volvelle-gateway/PoolRegister)
+PoolRegister OUT -> IN Completion(volvelle-gateway/Completion)
+Completion RECORD -> RECORD Publish(volvelle-gateway/Publish)
+'fetch' -> PORT Publish(volvelle-gateway/Publish)
+'reader/fetch-status' -> SCHEMA Publish(volvelle-gateway/Publish)
+Publish ERROR -> IN Drop(core/Drop)
+Publish SENT -> IN Drop(core/Drop)
+
+INPORT=Watch.POLL:POLL
+OUTPORT=PoolRegister.OUT:OUT

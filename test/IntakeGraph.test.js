@@ -2,7 +2,8 @@
 // network, following the same pattern the fbp-spec runner uses for
 // fixture graphs: createNetwork with delay, connect, start, then drive
 // the exported ports resolved through the graph's export map. The
-// filesystem is bound to MemoryFs and the DNS resolver is stubbed.
+// filesystem is bound to MemoryFs, the DNS resolver is stubbed, and the
+// HTTP transport is stubbed per case.
 //
 // @ts-check
 import assert from "node:assert/strict";
@@ -12,9 +13,14 @@ import { createNodeModulesRegistry, loadGraphFile } from "@noflo/loader-node";
 import * as noflo from "@noflo/noflo";
 
 import { createComponent as createGuard } from "../components/fetch/GuardUrl.js";
+import { createComponent as createHttpFetch } from "../components/fetch/HttpFetch.js";
+import { createComponent as createPublish } from "../components/mailbox/Publish.js";
 import { createComponent as createWatch } from "../components/mailbox/Watch.js";
 import { fnv1a64 } from "../components/NormalizeUrl.js";
 import { createComponent as createPoolLookup } from "../components/store/PoolLookup.js";
+import { createComponent as createPoolRegister } from "../components/store/PoolRegister.js";
+import { parseMsgFile } from "../lib/msgfile.js";
+import { parseNdbBytes } from "../lib/ndb.js";
 import { MemoryFs } from "./helpers.js";
 
 const baseDir = new URL("../", import.meta.url).pathname;
@@ -22,13 +28,14 @@ const encoder = new TextEncoder();
 
 /**
  * Build a loader with the graph's env-dependent components bound to a
- * MemoryFs and a stub resolver.
+ * MemoryFs, a stub resolver, and a stub HTTP transport.
  *
  * @param {MemoryFs} fs
  * @param {string[]} addresses addresses the stub resolver returns
+ * @param {(url: string, options: { headers: Record<string, string> }) => Promise<{ status: number, headers: Record<string, string>, body: string }>} transport
  * @returns {Promise<noflo.ComponentLoader>}
  */
-async function makeLoader(fs, addresses) {
+async function makeLoader(fs, addresses, transport) {
   const registry = await createNodeModulesRegistry(baseDir, {});
   const loader = new noflo.ComponentLoader({ registry });
   loader.registerComponent("volvelle-gateway", "Watch", {
@@ -37,11 +44,20 @@ async function makeLoader(fs, addresses) {
   loader.registerComponent("volvelle-gateway", "PoolLookup", {
     getComponent: () => createPoolLookup({ fs }),
   });
+  loader.registerComponent("volvelle-gateway", "PoolRegister", {
+    getComponent: () => createPoolRegister({ fs }),
+  });
+  loader.registerComponent("volvelle-gateway", "Publish", {
+    getComponent: () => createPublish({ fs }),
+  });
   loader.registerComponent("volvelle-gateway", "GuardUrl", {
     getComponent: () =>
       createGuard({
         lookup: async () => addresses,
       }),
+  });
+  loader.registerComponent("volvelle-gateway", "HttpFetch", {
+    getComponent: () => createHttpFetch({ transport }),
   });
   return loader;
 }
@@ -80,10 +96,11 @@ function waitData(socket, timeoutMs = 5000) {
  *
  * @param {MemoryFs} fs
  * @param {string[]} addresses
+ * @param {Parameters<typeof makeLoader>[2]} transport
  * @returns {Promise<{ network: any, poll: import("@noflo/noflo").internalSocket.InternalSocket, out: import("@noflo/noflo").internalSocket.InternalSocket }>}
  */
-async function startIntake(fs, addresses) {
-  const loader = await makeLoader(fs, addresses);
+async function startIntake(fs, addresses, transport) {
+  const loader = await makeLoader(fs, addresses, transport);
   const graph = await loadGraphFile(join(baseDir, "graphs/fetch-intake.fbp"));
   const network = await noflo.createNetwork(graph, {
     componentLoader: loader,
@@ -141,10 +158,11 @@ async function startIntake(fs, addresses) {
  *
  * @param {MemoryFs} fs
  * @param {string[]} addresses
+ * @param {Parameters<typeof makeLoader>[2]} transport
  * @returns {Promise<import("./helpers.js").TestMsg>} the OUT message
  */
-async function driveIntake(fs, addresses) {
-  const { network, poll, out } = await startIntake(fs, addresses);
+async function driveIntake(fs, addresses, transport) {
+  const { network, poll, out } = await startIntake(fs, addresses, transport);
   try {
     const done = waitData(out);
     poll.post(new noflo.IP("data", null));
@@ -154,28 +172,120 @@ async function driveIntake(fs, addresses) {
   }
 }
 
+/**
+ * Write a fetch job into the spool route.
+ *
+ * @param {MemoryFs} fs
+ * @param {string} seq
+ * @param {string} body job body fields
+ * @returns {void}
+ */
+function writeJob(fs, seq, body) {
+  fs.write(
+    `spool/out/fetch/${seq}.msg`,
+    encoder.encode(`schema: reader/fetch\nid: ${seq}id\n\n${body}--end--\n`),
+  );
+}
+
+const markdown = () => ({
+  status: 200,
+  headers: { "content-type": "text/markdown; charset=utf-8" },
+  body: "# Yanmar cooling\n\nProper raw-water flow depends on impeller condition.\n",
+});
+
 describe("graphs/fetch-intake.fbp", () => {
-  it("drains a new fetch job to a canonical, safe, unpooled message", async () => {
+  it("drains, fetches, gates, and stores a new fetch job", async () => {
     const fs = new MemoryFs();
-    fs.write(
-      "spool/out/fetch/00000001.msg",
-      encoder.encode(
-        "schema: reader/fetch\nid: abc123\n\nurl: https://Example.com/a?utm_source=x\nkind: article\n--end--\n",
-      ),
+    writeJob(
+      fs,
+      "00000001",
+      "url: https://Example.com/a?utm_source=x\nkind: article\n",
     );
-    const msg = await driveIntake(fs, ["93.184.216.34"]);
+    const msg = await driveIntake(fs, ["93.184.216.34"], async () =>
+      markdown(),
+    );
     assert.deepEqual(msg.errors, []);
     assert.equal(msg.seq, "00000001");
-    assert.equal(msg.schema, "reader/fetch");
     assert.equal(msg.url, "https://example.com/a");
     assert.equal(msg.url_hash, fnv1a64("https://example.com/a"));
     assert.equal(msg.url_safe, true);
-    assert.equal(msg.pooled, null);
-    // the job file was consumed
+    assert.equal(msg.gate, "pass");
+    assert.equal(msg.revision, 1);
+    assert.equal(msg.stored?.rev, "1");
+    // the pool object landed
+    const hash = fnv1a64("https://example.com/a");
+    const meta = parseNdbBytes(
+      /** @type {Uint8Array} */ (fs.read(`web/${hash}/meta.ndb`)),
+      "test",
+    );
+    assert.ok(meta.ok);
+    assert.equal(meta.value.rev, "1");
+    assert.equal(meta.value.kind, "article");
+    assert.ok(fs.read(`web/${hash}/body.md`));
+    // the job file was consumed and the completion published
     assert.equal(fs.listFiles("spool/out/fetch").length, 0);
+    const completion = parseMsgFile(
+      /** @type {Uint8Array} */ (fs.read("spool/in/fetch/00000001.msg")),
+      "test",
+    );
+    assert.ok(completion.ok);
+    assert.equal(completion.value.headers.schema, "reader/fetch-status");
+    assert.equal(completion.value.body.state, "DONE");
+    assert.equal(completion.value.body.rev, "1");
+    assert.equal(completion.value.body.url_hash, hash);
   });
 
-  it("marks an already-pooled URL with its meta record", async () => {
+  it("re-verifies a pooled object with conditional headers on a 304", async () => {
+    const fs = new MemoryFs();
+    const hash = fnv1a64("https://example.com/pooled");
+    fs.write(
+      `web/${hash}/meta.ndb`,
+      encoder.encode(
+        `url_hash=${hash}\ncanonical_url=https://example.com/pooled\nrev=2\netag="9a1f"\nkind=article\n`,
+      ),
+    );
+    fs.write(`web/${hash}/body.md`, encoder.encode("old body\n"));
+    writeJob(
+      fs,
+      "00000001",
+      "url: https://example.com/pooled\nkind: article\n",
+    );
+    /** @type {string | undefined} */
+    let seenIfNoneMatch;
+    const msg = await driveIntake(
+      fs,
+      ["93.184.216.34"],
+      async (_url, options) => {
+        seenIfNoneMatch = options.headers["If-None-Match"];
+        return { status: 304, headers: {}, body: "" };
+      },
+    );
+    assert.equal(seenIfNoneMatch, '"9a1f"');
+    assert.equal(msg.not_modified, true);
+    assert.equal(msg.gate, "pass");
+    // the stored object stands unchanged
+    const meta = parseNdbBytes(
+      /** @type {Uint8Array} */ (fs.read(`web/${hash}/meta.ndb`)),
+      "test",
+    );
+    assert.ok(meta.ok);
+    assert.equal(meta.value.rev, "2");
+    assert.equal(
+      new TextDecoder().decode(
+        /** @type {Uint8Array} */ (fs.read(`web/${hash}/body.md`)),
+      ),
+      "old body\n",
+    );
+    const completion = parseMsgFile(
+      /** @type {Uint8Array} */ (fs.read("spool/in/fetch/00000001.msg")),
+      "test",
+    );
+    assert.ok(completion.ok);
+    assert.equal(completion.value.body.state, "REVERIFY");
+    assert.equal(completion.value.body.rev, "2");
+  });
+
+  it("bumps the revision on a genuine change to a pooled object", async () => {
     const fs = new MemoryFs();
     const hash = fnv1a64("https://example.com/pooled");
     fs.write(
@@ -184,34 +294,92 @@ describe("graphs/fetch-intake.fbp", () => {
         `url_hash=${hash}\ncanonical_url=https://example.com/pooled\nrev=2\nkind=article\n`,
       ),
     );
-    fs.write(
-      "spool/out/fetch/00000001.msg",
-      encoder.encode(
-        "schema: reader/fetch\nid: def456\n\nurl: https://example.com/pooled\nkind: article\n--end--\n",
-      ),
+    writeJob(
+      fs,
+      "00000001",
+      "url: https://example.com/pooled\nkind: article\n",
     );
-    const msg = await driveIntake(fs, ["93.184.216.34"]);
+    const msg = await driveIntake(fs, ["93.184.216.34"], async () =>
+      markdown(),
+    );
     assert.deepEqual(msg.errors, []);
-    assert.equal(msg.url_hash, hash);
-    assert.deepEqual(msg.pooled, {
-      url_hash: hash,
-      canonical_url: "https://example.com/pooled",
-      rev: "2",
-      kind: "article",
+    assert.equal(msg.revision, 3);
+    const completion = parseMsgFile(
+      /** @type {Uint8Array} */ (fs.read("spool/in/fetch/00000001.msg")),
+      "test",
+    );
+    assert.ok(completion.ok);
+    assert.equal(completion.value.body.state, "DONE");
+    assert.equal(completion.value.body.rev, "3");
+  });
+
+  it("escalates challenge pages to NEEDS_BROWSER without storing", async () => {
+    const fs = new MemoryFs();
+    writeJob(
+      fs,
+      "00000001",
+      "url: https://example.com/secret\nkind: article\n",
+    );
+    const msg = await driveIntake(fs, ["93.184.216.34"], async () => ({
+      status: 200,
+      headers: { "content-type": "text/html; charset=utf-8" },
+      body: "<html><body>Just a moment...</body></html>",
+    }));
+    assert.equal(msg.gate, "needs-browser");
+    assert.equal(msg.gate_reason, "challenge");
+    // nothing landed in the pool and the completion carries the reason
+    assert.equal(fs.listFiles("web").length, 0);
+    const completion = parseMsgFile(
+      /** @type {Uint8Array} */ (fs.read("spool/in/fetch/00000001.msg")),
+      "test",
+    );
+    assert.ok(completion.ok);
+    assert.equal(completion.value.body.state, "NEEDS_BROWSER");
+    assert.equal(String(completion.value.body.reason), "challenge");
+  });
+
+  it("prefers the alternate Markdown copy of an HTML page", async () => {
+    const fs = new MemoryFs();
+    writeJob(fs, "00000001", "url: https://example.com/post\nkind: article\n");
+    const msg = await driveIntake(fs, ["93.184.216.34"], async (url) => {
+      if (url === "https://example.com/post") {
+        return {
+          status: 200,
+          headers: { "content-type": "text/html; charset=utf-8" },
+          body: '<html><head><link rel="alternate" type="text/markdown" href="/post.md"></head><body>html</body></html>',
+        };
+      }
+      assert.equal(url, "https://example.com/post.md");
+      return markdown();
     });
+    assert.equal(msg.body_kind, "markdown");
+    assert.equal(msg.fetched_url, "https://example.com/post.md");
+    assert.equal(msg.gate, "pass");
+    assert.equal(msg.revision, 1);
   });
 
   it("accumulates url-unsafe when the host resolves into a refused range", async () => {
     const fs = new MemoryFs();
-    fs.write(
-      "spool/out/fetch/00000001.msg",
-      encoder.encode(
-        "schema: reader/fetch\nid: bad111\n\nurl: https://example.com/secret\nkind: article\n--end--\n",
-      ),
+    writeJob(
+      fs,
+      "00000001",
+      "url: https://example.com/secret\nkind: article\n",
     );
-    const msg = await driveIntake(fs, ["127.0.0.1"]);
+    let transportCalls = 0;
+    const msg = await driveIntake(fs, ["127.0.0.1"], async () => {
+      transportCalls += 1;
+      return markdown();
+    });
+    assert.equal(transportCalls, 0);
     assert.equal(msg.url_safe, false);
     assert.equal(msg.errors.length, 1);
     assert.match(msg.errors[0].message, /url-unsafe/);
+    const completion = parseMsgFile(
+      /** @type {Uint8Array} */ (fs.read("spool/in/fetch/00000001.msg")),
+      "test",
+    );
+    assert.ok(completion.ok);
+    assert.equal(completion.value.body.state, "FAILED");
+    assert.match(String(completion.value.body.reason), /url-unsafe/);
   });
 });

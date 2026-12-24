@@ -117,6 +117,9 @@ class NormalizeUrl extends Component {
    */
   relay(msg, output) {
     try {
+      // The raw tapped URL stays as the source (content-sync §3.3
+      // source_url; reader.md §3.1 Source-URL)
+      msg.source_url = msg.url;
       msg.url = canonicalizeUrl(/** @type {string} */ (msg.url));
       msg.url_hash = fnv1a64(msg.url);
     } catch (err) {

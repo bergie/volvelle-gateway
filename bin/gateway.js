@@ -5,8 +5,8 @@
 //
 // Gateway entry point: boots the fetch-intake graph (graphs/
 // fetch-intake.fbp) over a working root and drains spool/out/fetch on an
-// interval. This is the prototype skeleton: the fetcher stage after
-// PoolLookup is the next slice.
+// interval: conditional fetch with BonBon negotiation, quality gate,
+// pool registration, and spool completions in spool/in/fetch.
 //
 // Usage: node bin/gateway.js [working-root] [--interval-ms <ms>]
 
@@ -14,9 +14,10 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createNodeModulesRegistry, loadGraphFile } from "@noflo/loader-node";
 import * as noflo from "@noflo/noflo";
-import { createComponent as createGuard } from "../components/fetch/GuardUrl.js";
+import { createComponent as createPublish } from "../components/mailbox/Publish.js";
 import { createComponent as createWatch } from "../components/mailbox/Watch.js";
 import { createComponent as createPoolLookup } from "../components/store/PoolLookup.js";
+import { createComponent as createPoolRegister } from "../components/store/PoolRegister.js";
 import { NodeFs } from "../lib/node-fs.js";
 
 const moduleDir = fileURLToPath(new URL("..", import.meta.url));
@@ -58,11 +59,15 @@ loader.registerComponent("volvelle-gateway", "Watch", {
 loader.registerComponent("volvelle-gateway", "PoolLookup", {
   getComponent: () => createPoolLookup({ fs }),
 });
-// The prototype resolver: real DNS. The SSRF guard refuses private and
-// loopback ranges before any future fetch stage connects.
-loader.registerComponent("volvelle-gateway", "GuardUrl", {
-  getComponent: () => createGuard(),
+loader.registerComponent("volvelle-gateway", "PoolRegister", {
+  getComponent: () => createPoolRegister({ fs }),
 });
+loader.registerComponent("volvelle-gateway", "Publish", {
+  getComponent: () => createPublish({ fs }),
+});
+// GuardUrl uses real DNS; HttpFetch uses the platform fetch with
+// SSRF-guarded redirect hops. QualityGate, Completion, NormalizeUrl,
+// and RecordToMsg need no environment.
 
 const graph = await loadGraphFile(join(moduleDir, "graphs/fetch-intake.fbp"));
 const network = await noflo.createNetwork(graph, {
