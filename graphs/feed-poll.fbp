@@ -1,0 +1,16 @@
+# Feed poller line (volvelle-gateway prototype)
+#
+# Reads the subscription list (notes/feeds.opml, docs/reader.md §3.2)
+# and polls each RSS/Atom feed per §9.4: conditional GET, identity
+# dedup, the lossless <source:markdown> path with the §8.2 HTML
+# fallback, pool registration of bodies, the replace-class index slot
+# and the append-class item records (profiles/content-sync.md §2-§3).
+#
+# FBP DSL per docs/file_formats.md §4.4. The opml reader, poller, and
+# their transport/fs ports are injectable for tests.
+
+INPORT=Opml.POLL:POLL
+OUTPORT=Poll.OUT:OUT
+
+Opml(fetch/ReadOpml) OUT -> IN Poll(fetch/PollFeed)
+Opml ERROR -> IN Drop(core/Drop)

@@ -34,6 +34,8 @@ Portable NoFlo implementation of the Volvelle reader-bundle content gateway: the
 - Drive graphs in tests the way `@noflo/fbp-spec-runner` drives fixtures: `noflo.createNetwork(graph, { componentLoader, delay: true })`, then `connect()`, `start()`, and sockets attached to the inner component ports resolved through `graph.exports()`. Do not load a graph as a subgraph component and post to its exported ports — delivery through that wrapper is not reliable.
 - Components that touch the filesystem, DNS, or HTTP take their port via `createComponent({ fs | lookup | transport })`; `getComponent()` binds the real default. Tests inject `MemoryFs` and stub transports.
 - `lib/htmlmd.js` is a content-free HTML emitter with bounded, balanced scans. Any new stripping or structural rule comes with a test fixture, and every loop over the source must advance a cursor — the figcaption pass hung its first version by re-matching the same `<figure>`.
+- Regex literals get single backslashes; `new RegExp` string arguments get doubled ones. Files written through templating tools have doubled literal backslashes twice now — always run the test suite immediately after writing a regex-heavy file.
+- Line-record ndb (`lib/ndb.js` `parseNdbLines`/`serializeNdbLines`) escapes spaces and equals signs as %XX, so titles, URLs, and HTTP validators survive round trips. Single-record ndb keeps raw values; the two parsers are not interchangeable — the slot header is a line-record.
 - The `@noflo/assembly` base **skips `relay()` for messages that already carry errors** (the validation gate). A component that must act on error-carrying messages — a terminal reducer like `fetch/Completion` — uses `processMessage` instead.
 
 ## Commits
