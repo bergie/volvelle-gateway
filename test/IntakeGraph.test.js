@@ -358,6 +358,36 @@ describe("graphs/fetch-intake.fbp", () => {
     assert.equal(msg.revision, 1);
   });
 
+  it("converts an HTML article to Markdown before storing", async () => {
+    const fs = new MemoryFs();
+    writeJob(fs, "00000001", "url: https://example.com/post\nkind: article\n");
+    const msg = await driveIntake(fs, ["93.184.216.34"], async () => ({
+      status: 200,
+      headers: { "content-type": "text/html; charset=utf-8" },
+      body:
+        "<html><head><script>tracking()</script></head><body>" +
+        "<h1>Yanmar</h1><p>Cooling <strong>loop</strong> service.</p>" +
+        '<div class="cookie-consent">accept?</div>' +
+        "</body></html>",
+    }));
+    assert.deepEqual(msg.errors, []);
+    assert.equal(msg.body_kind, "markdown");
+    assert.equal(msg.body, "# Yanmar\nCooling **loop** service.\n");
+    const hash = fnv1a64("https://example.com/post");
+    assert.equal(
+      new TextDecoder().decode(
+        /** @type {Uint8Array} */ (fs.read(`web/${hash}/body.md`)),
+      ),
+      "# Yanmar\nCooling **loop** service.\n",
+    );
+    const completion = parseMsgFile(
+      /** @type {Uint8Array} */ (fs.read("spool/in/fetch/00000001.msg")),
+      "test",
+    );
+    assert.ok(completion.ok);
+    assert.equal(completion.value.body.state, "DONE");
+  });
+
   it("accumulates url-unsafe when the host resolves into a refused range", async () => {
     const fs = new MemoryFs();
     writeJob(
