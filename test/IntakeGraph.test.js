@@ -15,6 +15,7 @@ import { createComponent as createBookFetch } from "../components/fetch/BookFetc
 import { createComponent as createExtractBook } from "../components/fetch/ExtractBook.js";
 import { createComponent as createGuard } from "../components/fetch/GuardUrl.js";
 import { createComponent as createHttpFetch } from "../components/fetch/HttpFetch.js";
+import { createComponent as createImageFetch } from "../components/fetch/ImageFetch.js";
 import { createComponent as createOpdsSearch } from "../components/fetch/OpdsSearch.js";
 import { getComponent as createRouteKind } from "../components/fetch/RouteKind.js";
 import { createComponent as createPublish } from "../components/mailbox/Publish.js";
@@ -92,6 +93,9 @@ async function makeLoader(fs, addresses, transport, bookTransport = undefined) {
   });
   loader.registerComponent("fetch", "OpdsSearch", {
     getComponent: () => createOpdsSearch({ fs }),
+  });
+  loader.registerComponent("fetch", "ImageFetch", {
+    getComponent: () => createImageFetch({ fs }),
   });
   return loader;
 }

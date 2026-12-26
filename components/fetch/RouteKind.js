@@ -41,6 +41,10 @@ export class RouteKind extends Component {
           datatype: "object",
           description: "Messages of kind catalog-search (the OPDS leg)",
         },
+        image: {
+          datatype: "object",
+          description: "Messages of kind image (the raster leg)",
+        },
       },
     });
   }
@@ -58,6 +62,10 @@ export class RouteKind extends Component {
     }
     if (msg.kind === "catalog-search") {
       output.sendDone({ opds: msg });
+      return;
+    }
+    if (msg.kind === "image") {
+      output.sendDone({ image: msg });
       return;
     }
     output.sendDone({ article: msg });
