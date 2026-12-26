@@ -119,6 +119,40 @@ describe("sync/DeliverBatch", () => {
     assert.ok(envelope.hasFlag("custody"));
   });
 
+  it("reads slot and rev from the payload header when unlatched", async () => {
+    // Real BuildBatch output: the batch is self-describing
+    const store = new MemoryFs();
+    store.write(
+      "slots/feed-live.ndb",
+      encoder.encode(
+        "slot=feed-live rev=7\ncursor=1 guid_hash=aa url_hash=1111111111111111\n",
+      ),
+    );
+    const build = createBuild({ fs: store });
+    /** @type {any} */
+    let payload = "";
+    await build.processMessage(
+      {
+        hasData: (/** @type {string} */ p) =>
+          p === "build" || p === "slot" || p === "bodies",
+        getData: (/** @type {string} */ p) =>
+          p === "slot" ? "feed-live" : p === "bodies" ? 1 : null,
+      },
+      {
+        done() {},
+        /** @param {Record<string, unknown>} map */
+        sendDone(map) {
+          payload = map?.payload;
+        },
+      },
+    );
+    const sent = await deliver(payload);
+    assert.equal(sent.out?.slot, "feed-live");
+    assert.equal(sent.out?.rev, "7");
+    const envelope = parseEnvelope(readFileSync(String(sent.out.job)));
+    assert.equal(envelope.fields.args, "slot=feed-live rev=7");
+  });
+
   it("refuses to run unconfigured", async () => {
     const bare = createDeliver({});
     /** @type {Record<string, any>} */

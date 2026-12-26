@@ -24,6 +24,9 @@ import { createComponent as createWatch } from "../components/mailbox/Watch.js";
 import { createComponent as createPoolLookup } from "../components/store/PoolLookup.js";
 import { createComponent as createPoolRegister } from "../components/store/PoolRegister.js";
 import { createComponent as createRefs } from "../components/store/RebuildRefs.js";
+import { createComponent as createBuild } from "../components/sync/BuildBatch.js";
+import { createComponent as createDeliver } from "../components/sync/DeliverBatch.js";
+import { readConfig } from "../lib/config.js";
 import { NodeFs } from "../lib/node-fs.js";
 
 const moduleDir = fileURLToPath(new URL("..", import.meta.url));
@@ -164,6 +167,88 @@ const intake = await bootGraph(graph, "poll", "out", (msg) => {
   );
 });
 
+// Deployment configuration: delivery latches (content-sync §6) from
+// gateway.conf in the working root, overridden by environment. The
+// RRCP spool defaults inside the working root.
+const config = readConfig(fs, process.env, join(root, "rrcp-spool"));
+if (!config.deliverEnabled) {
+  console.log(
+    "gateway: delivery disabled (missing src/dst/cap/spool root in gateway.conf or environment)",
+  );
+} else {
+  console.log(
+    `gateway: delivering to ${config.dst.slice(0, 8)}… via spool ${config.spoolRoot}`,
+  );
+}
+
+// The content-sync delivery line, wired only when configured. One
+// delivery runs at a time: the bootGraph handler resolves whichever
+// slot is pending.
+/** @type {{ slot: string, resolve: (msg: Record<string, any>) => void } | null} */
+let pendingDelivery = null;
+/** @type {{ poll: import("@noflo/noflo").internalSocket.InternalSocket, network: any } | null} */
+let sync = null;
+if (config.deliverEnabled) {
+  const syncGraph = await loadGraphFile(
+    join(moduleDir, "graphs/sync-deliver.fbp"),
+  );
+  loader.registerComponent("volvelle-gateway", "BuildBatch", {
+    getComponent: () => createBuild({ fs }),
+  });
+  loader.registerComponent("volvelle-gateway", "DeliverBatch", {
+    getComponent: () =>
+      createDeliver({
+        spoolRoot: config.spoolRoot,
+        src: config.src,
+        dst: config.dst,
+        cap: config.cap,
+      }),
+  });
+  sync = await bootGraph(syncGraph, "build", "out", (msg) => {
+    const pending = pendingDelivery;
+    pendingDelivery = null;
+    if (!pending) return;
+    if (msg?.error) {
+      console.log(
+        `gateway: delivery of ${pending.slot} failed: ${msg.error[2]}`,
+      );
+      pending.resolve(msg);
+      return;
+    }
+    console.log(
+      `gateway: delivered ${msg.slot} rev ${msg.rev} (${msg.payload_bytes} bytes) as ${msg.grade} job`,
+    );
+    pending.resolve(msg);
+  });
+}
+
+/**
+ * Deliver one slot through the sync line: latch the slot, fire build,
+ * await the delivery result. Sequential by design (one pending slot).
+ *
+ * @param {string} slot
+ * @returns {Promise<void>}
+ */
+async function deliverSlot(slot) {
+  if (!sync) return;
+  if (pendingDelivery) return; // one delivery at a time; the next poll re-offers
+  const done = new Promise(
+    (/** @type {(msg: Record<string, any>) => void} */ resolve) => {
+      pendingDelivery = { slot, resolve };
+    },
+  );
+  const slotSocket = noflo.internalSocket.createSocket();
+  /** @type {any} */ (
+    sync.network.getNode("Build")
+  ).component.inPorts.ports.slot.attach(slotSocket);
+  slotSocket.post(new noflo.IP("data", slot));
+  sync.poll.post(new noflo.IP("data", null));
+  await Promise.race([
+    done,
+    new Promise((resolve) => setTimeout(resolve, 60000)),
+  ]);
+}
+
 // The feed-poll line
 const pollGraph = await loadGraphFile(join(moduleDir, "graphs/feed-poll.fbp"));
 loader.registerComponent("fetch", "ReadOpml", {
@@ -185,6 +270,9 @@ const feeds = await bootGraph(pollGraph, "poll", "out", (msg) => {
   console.log(
     `gateway: feed ${msg.slug} polled: ${msg.new_count} new, head ${msg.head}, rev ${msg.rev}`,
   );
+  if (msg.slug) {
+    deliverSlot(`feed-${msg.slug}`).catch(() => {});
+  }
 });
 
 // The maintenance line: the pool janitor sweep

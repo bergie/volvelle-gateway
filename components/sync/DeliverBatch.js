@@ -135,6 +135,13 @@ export function createComponent(env = {}) {
       const rev = input.hasData("rev")
         ? String(input.getData("rev")) || revLatch
         : revLatch;
+      // The batch is self-describing: the first slot block header
+      // carries name= and rev=. Latches are the fallback. The /m flag
+      // anchors the header line, not the whole payload.
+      const header =
+        /^#! slot \d+ name=(\S+) rev=(\d+) sha256=[0-9a-f]{64}$/m.exec(payload);
+      const batchSlot = header?.[1] || slot;
+      const batchRev = header?.[2] || rev;
       const bytes = new TextEncoder().encode(payload);
       // Grade ladder (content-sync §5): batches ride G; the payload
       // crosses the bulk threshold with custody, so a failed transfer
@@ -151,7 +158,7 @@ export function createComponent(env = {}) {
           ttl: String(CONTENT_SYNC_TTL_S),
           ...(grade === "W" ? { flags: "custody" } : {}),
           cmd: "content-sync",
-          args: `slot=${slot} rev=${rev}`,
+          args: `slot=${batchSlot} rev=${batchRev}`,
           cap,
         },
         bytes,
@@ -164,8 +171,8 @@ export function createComponent(env = {}) {
             out: {
               job: path,
               grade,
-              slot,
-              rev,
+              slot: batchSlot,
+              rev: batchRev,
               payload_bytes: bytes.length,
             },
           });
