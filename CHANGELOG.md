@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Moved `@noflo/loader-node` from `devDependencies` to `dependencies`: `bin/gateway.js` imports it at runtime, so production-only installs failed to start
+
 ### Added
 
 - `README.md`: full operating documentation in ASD-STE100 style — function, technical names, run and configuration procedures, store layout, and limits

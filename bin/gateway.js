@@ -13,6 +13,7 @@
 // Usage: node bin/gateway.js [working-root] [--interval-ms <ms>]
 //        [--poll-interval-ms <ms>]
 
+import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createNodeModulesRegistry, loadGraphFile } from "@noflo/loader-node";
@@ -23,6 +24,7 @@ import { createComponent as createImageFetch } from "../components/fetch/ImageFe
 import { createComponent as createOpdsSearch } from "../components/fetch/OpdsSearch.js";
 import { createComponent as createPoll } from "../components/fetch/PollFeed.js";
 import { createComponent as createOpml } from "../components/fetch/ReadOpml.js";
+import { getComponent as createRouteKind } from "../components/fetch/RouteKind.js";
 import { createComponent as createPublish } from "../components/mailbox/Publish.js";
 import { createComponent as createWatch } from "../components/mailbox/Watch.js";
 import { createComponent as createPoolLookup } from "../components/store/PoolLookup.js";
@@ -32,6 +34,11 @@ import { createComponent as createBuild } from "../components/sync/BuildBatch.js
 import { createComponent as createDeliver } from "../components/sync/DeliverBatch.js";
 import { readConfig } from "../lib/config.js";
 import { NodeFs } from "../lib/node-fs.js";
+import {
+  rrcpFsModule,
+  syncEngineModule,
+  syncIndexModule,
+} from "../lib/rrcp-sync.js";
 
 const moduleDir = fileURLToPath(new URL("..", import.meta.url));
 
@@ -77,6 +84,18 @@ const { root, intervalMs, pollIntervalMs, gcIntervalMs } = parseArgs(
   process.argv.slice(2),
 );
 const fs = new NodeFs(root);
+// the gateway owns its working-root layout: create the store areas and
+// the spool/state directories on boot so a fresh root just works
+for (const dir of [
+  "notes",
+  "spool/out/fetch",
+  "spool/in/fetch",
+  "state/dedup",
+  ...["books", "doc", "img", "opds"],
+  "rrcp-spool",
+]) {
+  mkdirSync(join(root, dir), { recursive: true });
+}
 console.log(`gateway: working root ${root}`);
 console.log(`gateway: polling spool/out/fetch every ${intervalMs}ms`);
 console.log(`gateway: polling feeds every ${pollIntervalMs}ms`);
@@ -98,6 +117,15 @@ loader.registerComponent("fetch", "OpdsSearch", {
 });
 loader.registerComponent("fetch", "ImageFetch", {
   getComponent: () => createImageFetch({ fs }),
+});
+loader.registerComponent("fetch", "PollFeed", {
+  getComponent: () => createPoll({ fs }),
+});
+loader.registerComponent("fetch", "ReadOpml", {
+  getComponent: () => createOpml({ fs }),
+});
+loader.registerComponent("fetch", "RouteKind", {
+  getComponent: () => createRouteKind({ fs }),
 });
 loader.registerComponent("volvelle-gateway", "PoolLookup", {
   getComponent: () => createPoolLookup({ fs }),
