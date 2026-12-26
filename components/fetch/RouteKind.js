@@ -37,6 +37,10 @@ export class RouteKind extends Component {
           datatype: "object",
           description: "Messages of kind book (the library leg)",
         },
+        opds: {
+          datatype: "object",
+          description: "Messages of kind catalog-search (the OPDS leg)",
+        },
       },
     });
   }
@@ -50,6 +54,10 @@ export class RouteKind extends Component {
     const msg = input.getData("in");
     if (msg.kind === "book") {
       output.sendDone({ book: msg });
+      return;
+    }
+    if (msg.kind === "catalog-search") {
+      output.sendDone({ opds: msg });
       return;
     }
     output.sendDone({ article: msg });
