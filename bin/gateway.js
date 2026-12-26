@@ -302,8 +302,40 @@ const maintenance = await bootGraph(gcGraph, "janitor", "out", (msg) => {
   }
 });
 
+// The file-share engines: books, doc, img, and opds deliver as files
+// over the file-sync profile (operator decision: binaries ride
+// file-sync, not batch streams). The engines maintain the §6.1 share
+// indexes; a share-scanning rrcpd picks the deltas up from the spool.
+const { SyncEngine } = await syncEngineModule();
+const { SyncIndex } = await syncIndexModule();
+const { nodeFs: rrcpFs } = await rrcpFsModule();
+/** @type {{ share: string, engine: any }[]} */
+const shares = [];
+for (const area of ["books", "doc", "img", "opds"]) {
+  const share = `gateway-${area}`;
+  const index = new SyncIndex(share, join(root, area), "gateway");
+  const engine = new SyncEngine(
+    index,
+    join(root, area),
+    rrcpFs,
+    () => Math.floor(Date.now() / 1000),
+    {
+      persistPath: join(root, `state/sync-${share}.ndb`),
+    },
+  );
+  shares.push({ share, engine });
+}
+const scanShares = async () => {
+  for (const { engine } of shares) {
+    await engine.scan();
+    await engine.persist();
+  }
+};
+await scanShares();
+
 const timer = setInterval(() => {
   intake.poll.post(new noflo.IP("data", null));
+  scanShares().catch(() => {});
 }, intervalMs);
 const feedTimer = setInterval(() => {
   feeds.poll.post(new noflo.IP("data", null));
