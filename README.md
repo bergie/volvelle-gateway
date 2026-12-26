@@ -1,8 +1,45 @@
 # volvelle-gateway
 
-The Volvelle content gateway. It fetches web pages and feeds, converts them to Markdown, and serves them to Volvelle devices over RRCP. It implements the gateway side of the reader specification: `docs/reader.md` §8–§9 in the volvelle repository.
+The Volvelle content gateway. The gateway fetches web pages and feeds, converts them to Markdown, and enqueues the results for delivery to Volvelle devices. The gateway implements the fetch pipeline and the content store. See `docs/reader.md` §8 and §9 in the volvelle repository. The delivery profile is `profiles/content-sync.md` in the rrcp repository.
 
 The pipeline is a set of NoFlo assemblies. It runs on Node.js 22 or later, on Raspberry Pi and macOS. A device that is its own gateway runs the same pipeline locally.
+
+This document gives the function of the gateway, the store layout, and the run procedures. Read it before you operate a gateway.
+
+## Technical names
+
+- **Content gateway**: a host that fetches external material and stores it before any device asks.
+- **Working root**: the directory that holds the store, the spool, and the subscriptions of one gateway.
+- **Content store**: the plain-text store under `web/`, `slots/`, `items/`, and `state/` in the working root.
+- **Pool object**: one stored article: `web/<url_hash>/meta.ndb` plus `web/<url_hash>/body.md`.
+- **Slot**: one replace-class record set, for example the index of one feed: `slots/feed-<slug>.ndb`.
+- **Spool route**: one `spool/out/<route>/` directory that holds `<seq>.msg` job files.
+- **Envelope**: one RRCP job file in the RRCP spool.
+- **Batch stream**: one `content-sync` payload. The stream carries blocks. Each block starts with a `#!` header. The stream ends with a reference manifest.
+- **Janitor**: the store cleaner. It deletes pool objects past the grace window. A pool object is a candidate when no slot references it and no client pins it.
+- **Capability token**: the signed token that authorizes delivery. The profile calls it a Dacar cap. The `cap` envelope field carries it.
+- **Latch**: a configuration value that arrives on a control input port.
+- **Conditional GET**: an HTTP request that carries the stored ETag or Last-Modified value. An upstream 304 response ends the fetch without a body.
+- **Replace class**: retention by overwrite. The newest revision replaces the old one.
+- **Append class**: retention by a log that only grows.
+- **Grade**: the priority class of an envelope: `0`, `A`, `G`, or `W`.
+
+## What the gateway does
+
+The gateway runs four lines over one working root:
+
+- **Fetch line.** Drains device fetch jobs from `spool/out/fetch/`. It normalizes the URL, applies the security guard, and fetches with conditional HTTP. It gates the result, converts HTML to Markdown, and stores a pool object. It writes a completion record to `spool/in/fetch/`.
+- **Poll line.** Reads the subscription list `notes/feeds.opml`. It polls each feed with a conditional GET. It skips items that the gateway saw before. It stores article bodies in the pool and writes the slot index and item records. It rebuilds the reference table after every poll.
+- **Delivery line.** Builds a `content-sync` batch for a slot and enqueues it in the RRCP spool. It runs only when the delivery latches are configured.
+- **Maintenance line.** Runs the janitor on a slow interval.
+
+The gateway does not connect to devices. It enqueues envelopes. The RRCP transport daemon carries them to devices.
+
+## Requirements
+
+- Node.js 22 or later.
+- A working root directory on local storage.
+- Outbound internet access for the fetch and poll lines.
 
 ## Install
 
@@ -12,19 +49,92 @@ The pipeline is a set of NoFlo assemblies. It runs on Node.js 22 or later, on Ra
 
     npm test
 
+The command runs type checks, the linter, and the test suite. The suite uses no network.
+
 ## Run
 
-    npm start -- <working-root> [--interval-ms <ms>]
+    npm start -- [<working-root>] [options]
 
-The gateway boots the fetch-intake graph over the working root and drains `spool/out/fetch` on an interval. Write reader.md §9.1 job files (schema `reader/fetch`) into `<root>/spool/out/fetch/` and watch the log.
+If you give no path, the daemon uses the `var` directory under the current directory.
 
-## Layout
+Options:
 
-- `bin/` — runnable entry point
-- `components/` — NoFlo assembly components
-- `graphs/` — NoFlo graphs
-- `lib/` — codecs and the filesystem port
-- `spec/` — fbp-spec datasheets (`.rec`)
-- `test/` — node:test suites
+- `--interval-ms <ms>`: the fetch drain interval. The default is 2000.
+- `--poll-interval-ms <ms>`: the feed poll interval. The default is 7200000 (two hours).
+- `--gc-interval-ms <ms>`: the janitor interval. The default is 3600000 (one hour).
 
-See `AGENTS.md` for the component reuse and modernization rules.
+Example:
+
+    npm start -- /srv/gateway --poll-interval-ms 7200000
+
+The daemon logs one line for each job, poll, delivery, and janitor sweep.
+
+## Configure delivery
+
+Delivery sends each slot as a `content-sync` envelope to one destination node. Delivery stays disabled until all latches are present. Put the configuration in `gateway.conf` in the working root:
+
+    src=<32 hex characters, the gateway node hash>
+    dst=<32 hex characters, the destination node hash>
+    cap=<capability token>
+
+The RRCP spool defaults to `<working-root>/rrcp-spool`. Set `spool_root` to use another location. Environment variables override the file: `GATEWAY_SRC`, `GATEWAY_DST`, `GATEWAY_CAP`, `GATEWAY_SPOOL_ROOT`.
+
+A real deployment uses the `rrcp-provision` tool from the rrcp package. Use it to set the node hashes and the capability token. Do not invent values in production.
+
+The delivery line grades the envelope `G`. A batch payload above 64 KiB rides grade `W` with the custody flag. The envelope TTL is 30 days.
+
+## Give the gateway work
+
+The poller drains subscriptions from `notes/feeds.opml`. Write one RSS outline per feed:
+
+    <?xml version="1.0"?>
+    <opml version="2.0">
+      <head/><body>
+        <outline type="rss" text="Bergius Blog" xmlUrl="https://bergie.iki.fi/blog/rss.xml"/>
+      </body>
+    </opml>
+
+The fetch line drains jobs from `spool/out/fetch/`. Write one job file per fetch. The file name is an eight-digit sequence number with the `.msg` suffix:
+
+    schema: reader/fetch
+    id: 19b4e02a77c1d804
+
+    url: https://bergie.iki.fi/blog/noflo-20-prep/
+    kind: article
+    --end--
+
+A job file must stay under 2048 bytes. The gateway deletes the job file when it processes it. It writes the outcome to `spool/in/fetch/00000001.msg` with a `state` of `DONE`, `REVERIFY`, `NEEDS_BROWSER`, or `FAILED`.
+
+## Store layout
+
+    <working-root>/
+    ├── gateway.conf           # delivery latches (optional)
+    ├── notes/
+    │   └── feeds.opml         # feed subscriptions
+    ├── spool/
+    │   ├── out/fetch/         # device fetch jobs (input)
+    │   └── in/fetch/          # completion records (output)
+    ├── web/<url_hash>/        # pool objects: meta.ndb + body.md
+    ├── slots/feed-<slug>.ndb  # feed indexes (replace class)
+    ├── items/<slug>/<n>.ndb   # item records (append class)
+    ├── state/
+    │   ├── refs.tsv           # reference counts
+    │   ├── pinned.tsv         # janitor exemptions
+    │   └── dedup/<slug>.ndb   # seen item identities
+    └── rrcp-spool/            # the RRCP spool (envelopes)
+
+The janitor deletes a pool object when no slot references it and no client pins it. The object must also be older than the grace window. The grace window is seven days. The gateway keeps the dedup identities. It does not deliver the same feed item twice.
+
+## Limits
+
+- The quality gate marks pages with a paywall or a bot challenge as `NEEDS_BROWSER`. The gateway does not run a browser. Jobs in the `NEEDS_BROWSER` state wait with a machine-readable reason.
+- The default HTTP transport uses the platform `fetch`. A production deployment can replace it with the curl-impersonate transport.
+- The gateway processes `kind: article` jobs. The `book`, `image`, and `catalog-search` kinds are not implemented yet.
+- Gemini URLs pass the security guard. The transport does not speak the Gemini protocol yet.
+- The batch codec and the delivery path are prototype grade. Set real capability tokens before you operate a mesh.
+
+## Further reading
+
+- `docs/reader.md` in the volvelle repository: the reader and fetch pipeline specification.
+- `profiles/content-sync.md` in the rrcp repository: the delivery profile, retention classes, and the batch format.
+- `AGENTS.md` in this repository: component rules and the provenance of the ported libraries.
