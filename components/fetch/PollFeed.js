@@ -25,7 +25,6 @@ import { Component, fail } from "@noflo/assembly";
 import { parseFeed, parseTimestamp } from "../../lib/feedxml.js";
 import { htmlToMarkdown } from "../../lib/htmlmd.js";
 import {
-  parseNdb,
   parseNdbBytes,
   parseNdbLines,
   serializeNdb,
@@ -303,7 +302,7 @@ export function createComponent(env = {}) {
         if (!body && item.descriptionHtml) {
           body = htmlToMarkdown(item.descriptionHtml);
         }
-        if (body && body.trim() && urlHash) {
+        if (body?.trim() && urlHash) {
           const stored = storePoolObject(fs, {
             url_hash: urlHash,
             url,

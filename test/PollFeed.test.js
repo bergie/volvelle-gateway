@@ -11,10 +11,10 @@ import {
 } from "../components/fetch/ReadOpml.js";
 import { fnv1a64 } from "../components/NormalizeUrl.js";
 import { parseFeed } from "../lib/feedxml.js";
-import { parseNdb, parseNdbBytes, parseNdbLines } from "../lib/ndb.js";
+import { parseNdbBytes, parseNdbLines } from "../lib/ndb.js";
 import { MemoryFs } from "./helpers.js";
 
-const encoder = new TextEncoder();
+const _encoder = new TextEncoder();
 
 describe("lib/feedxml.js", () => {
   it("parses RSS 2.0 with CDATA and the Source namespace", () => {
