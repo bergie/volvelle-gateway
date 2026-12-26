@@ -148,6 +148,30 @@ export function refusedAddress(address) {
 }
 
 /**
+ * Resolve one hostname and refuse private ranges. Shared by every
+ * component that opens a connection (GuardUrl, HttpFetch, BookFetch,
+ * PollFeed).
+ *
+ * @param {URL} parsed
+ * @param {(hostname: string) => Promise<string[]>} lookup
+ * @returns {Promise<void>} rejects with an Error when refused
+ */
+export async function guardAddress(parsed, lookup) {
+  const records = await lookup(parsed.hostname);
+  for (const record of records) {
+    // Injected lookups return plain address strings, matching the
+    // GuardUrl resolver contract
+    const address = typeof record === "string" ? record : String(record);
+    const refused = refusedAddress(address);
+    if (refused !== null) {
+      throw new Error(
+        `url-unsafe: ${parsed.hostname} resolves to ${address} (${refused})`,
+      );
+    }
+  }
+}
+
+/**
  * The schemes the fetch pipeline serves (profiles/content-sync.md §6).
  *
  * @type {string[]}

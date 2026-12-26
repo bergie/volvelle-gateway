@@ -39,6 +39,11 @@ export class Completion extends Component {
           datatype: "object",
           description: "Plain completion record map for mailbox/Publish",
         },
+        out: {
+          datatype: "object",
+          description:
+            "The settled message, relayed for graph-level observation",
+        },
       },
     });
   }
@@ -79,8 +84,11 @@ export class Completion extends Component {
     } else {
       record.state = "DONE";
       record.rev = String(msg.revision ?? "");
+      if (typeof msg.stored_path === "string") {
+        record.path = msg.stored_path;
+      }
     }
-    output.sendDone({ record });
+    output.sendDone({ out: msg, record });
   }
 }
 

@@ -11,9 +11,10 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { createNodeModulesRegistry, loadGraphFile } from "@noflo/loader-node";
 import * as noflo from "@noflo/noflo";
-
+import { createComponent as createBookFetch } from "../components/fetch/BookFetch.js";
 import { createComponent as createGuard } from "../components/fetch/GuardUrl.js";
 import { createComponent as createHttpFetch } from "../components/fetch/HttpFetch.js";
+import { getComponent as createRouteKind } from "../components/fetch/RouteKind.js";
 import { createComponent as createPublish } from "../components/mailbox/Publish.js";
 import { createComponent as createWatch } from "../components/mailbox/Watch.js";
 import { fnv1a64 } from "../components/NormalizeUrl.js";
@@ -35,7 +36,15 @@ const encoder = new TextEncoder();
  * @param {(url: string, options: { headers: Record<string, string> }) => Promise<{ status: number, headers: Record<string, string>, body: string }>} transport
  * @returns {Promise<noflo.ComponentLoader>}
  */
-async function makeLoader(fs, addresses, transport) {
+/** @typedef {(url: string, options: { headers: Record<string, string> }) => Promise<{ status: number, headers: Record<string, string>, body: Uint8Array }>} BinaryTransport */
+
+/**
+ * @param {MemoryFs} fs
+ * @param {string[]} addresses
+ * @param {import("./PollFeed.test.js").HttpTransport} transport
+ * @param {BinaryTransport} [bookTransport]
+ */
+async function makeLoader(fs, addresses, transport, bookTransport = undefined) {
   const registry = await createNodeModulesRegistry(baseDir, {});
   const loader = new noflo.ComponentLoader({ registry });
   loader.registerComponent("volvelle-gateway", "Watch", {
@@ -58,6 +67,22 @@ async function makeLoader(fs, addresses, transport) {
   });
   loader.registerComponent("volvelle-gateway", "HttpFetch", {
     getComponent: () => createHttpFetch({ transport }),
+  });
+  loader.registerComponent("fetch", "RouteKind", {
+    getComponent: () => createRouteKind(),
+  });
+  loader.registerComponent("fetch", "BookFetch", {
+    getComponent: () =>
+      createBookFetch({
+        fs,
+        transport:
+          bookTransport ??
+          (async () => ({
+            status: 200,
+            headers: { "content-type": "application/epub+zip" },
+            body: encoder.encode("PK fake"),
+          })),
+      }),
   });
   return loader;
 }
@@ -99,8 +124,19 @@ function waitData(socket, timeoutMs = 5000) {
  * @param {Parameters<typeof makeLoader>[2]} transport
  * @returns {Promise<{ network: any, poll: import("@noflo/noflo").internalSocket.InternalSocket, out: import("@noflo/noflo").internalSocket.InternalSocket }>}
  */
-async function startIntake(fs, addresses, transport) {
-  const loader = await makeLoader(fs, addresses, transport);
+/**
+ * @param {MemoryFs} fs
+ * @param {string[]} addresses
+ * @param {import("./PollFeed.test.js").HttpTransport} transport
+ * @param {BinaryTransport} [bookTransport]
+ */
+async function startIntake(
+  fs,
+  addresses,
+  transport,
+  bookTransport = undefined,
+) {
+  const loader = await makeLoader(fs, addresses, transport, bookTransport);
   const graph = await loadGraphFile(join(baseDir, "graphs/fetch-intake.fbp"));
   const network = await noflo.createNetwork(graph, {
     componentLoader: loader,
@@ -161,8 +197,25 @@ async function startIntake(fs, addresses, transport) {
  * @param {Parameters<typeof makeLoader>[2]} transport
  * @returns {Promise<import("./helpers.js").TestMsg>} the OUT message
  */
-async function driveIntake(fs, addresses, transport) {
-  const { network, poll, out } = await startIntake(fs, addresses, transport);
+/**
+ * @param {MemoryFs} fs
+ * @param {string[]} addresses
+ * @param {import("./PollFeed.test.js").HttpTransport} transport
+ * @param {BinaryTransport} [bookTransport]
+ * @returns {Promise<import("./helpers.js").TestMsg>}
+ */
+async function driveIntake(
+  fs,
+  addresses,
+  transport,
+  bookTransport = undefined,
+) {
+  const { network, poll, out } = await startIntake(
+    fs,
+    addresses,
+    transport,
+    bookTransport,
+  );
   try {
     const done = waitData(out);
     poll.post(new noflo.IP("data", null));
@@ -386,6 +439,44 @@ describe("graphs/fetch-intake.fbp", () => {
     );
     assert.ok(completion.ok);
     assert.equal(completion.value.body.state, "DONE");
+  });
+
+  it("stores a kind: book job in the book library", async () => {
+    const fs = new MemoryFs();
+    writeJob(
+      fs,
+      "00000001",
+      "url: https://example.com/The_Odyssey.epub\nkind: book\n",
+    );
+    const epub = encoder.encode("PK\x03\x04 fake epub");
+    const msg = await driveIntake(
+      fs,
+      ["93.184.216.34"],
+      async () => ({
+        status: 200,
+        headers: { "content-type": "text/html" },
+        body: "<html>unused</html>",
+      }),
+      /** @type {BinaryTransport} */ (
+        async () => ({
+          status: 200,
+          headers: { "content-type": "application/epub+zip" },
+          body: epub,
+        })
+      ),
+    );
+    assert.deepEqual(msg.errors, []);
+    assert.equal(msg.stored_path, "books/the-odyssey.epub");
+    assert.deepEqual(fs.read("books/the-odyssey.epub"), epub);
+    // no article pool object for a book
+    assert.equal(fs.listFiles("web").length, 0);
+    const completion = parseMsgFile(
+      /** @type {Uint8Array} */ (fs.read("spool/in/fetch/00000001.msg")),
+      "test",
+    );
+    assert.ok(completion.ok);
+    assert.equal(completion.value.body.state, "DONE");
+    assert.equal(completion.value.body.path, "books/the-odyssey.epub");
   });
 
   it("accumulates url-unsafe when the host resolves into a refused range", async () => {

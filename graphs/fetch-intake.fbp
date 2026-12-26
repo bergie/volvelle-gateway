@@ -24,11 +24,14 @@ Watch EMPTY -> IN Drop(core/Drop)
 RecordToMsg OUT -> IN NormalizeUrl(volvelle-gateway/NormalizeUrl)
 NormalizeUrl OUT -> IN GuardUrl(volvelle-gateway/GuardUrl)
 GuardUrl OUT -> IN PoolLookup(volvelle-gateway/PoolLookup)
-PoolLookup OUT -> IN HttpFetch(volvelle-gateway/HttpFetch)
+PoolLookup OUT -> IN RouteKind(fetch/RouteKind)
+RouteKind ARTICLE -> IN HttpFetch(volvelle-gateway/HttpFetch)
+RouteKind BOOK -> IN BookFetch(fetch/BookFetch)
 HttpFetch OUT -> IN QualityGate(volvelle-gateway/QualityGate)
 QualityGate OUT -> IN HtmlToMarkdown(volvelle-gateway/HtmlToMarkdown)
 HtmlToMarkdown OUT -> IN PoolRegister(volvelle-gateway/PoolRegister)
 PoolRegister OUT -> IN Completion(volvelle-gateway/Completion)
+BookFetch OUT -> IN Completion(volvelle-gateway/Completion)
 Completion RECORD -> RECORD Publish(volvelle-gateway/Publish)
 'fetch' -> PORT Publish(volvelle-gateway/Publish)
 'reader/fetch-status' -> SCHEMA Publish(volvelle-gateway/Publish)
@@ -36,4 +39,4 @@ Publish ERROR -> IN Drop(core/Drop)
 Publish SENT -> IN Drop(core/Drop)
 
 INPORT=Watch.POLL:POLL
-OUTPORT=PoolRegister.OUT:OUT
+OUTPORT=Completion.OUT:OUT

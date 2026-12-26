@@ -129,7 +129,7 @@ The janitor deletes a pool object when no slot references it and no client pins 
 
 - The quality gate marks pages with a paywall or a bot challenge as `NEEDS_BROWSER`. The gateway does not run a browser. Jobs in the `NEEDS_BROWSER` state wait with a machine-readable reason.
 - The default HTTP transport uses the platform `fetch`. A production deployment can replace it with the curl-impersonate transport.
-- The gateway processes `kind: article` jobs. The `book`, `image`, and `catalog-search` kinds are not implemented yet.
+- The gateway processes `kind: article` and `kind: book` jobs. A book download stores the EPUB file under `books/`. The `image` and `catalog-search` kinds are not implemented yet.
 - Gemini URLs pass the security guard. The transport does not speak the Gemini protocol yet.
 - The batch codec and the delivery path are prototype grade. Set real capability tokens before you operate a mesh.
 
