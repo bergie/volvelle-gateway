@@ -1,0 +1,201 @@
+/**
+ * volvelle-gateway - Volvelle content gateway pipeline
+ * SPDX-License-Identifier: EUPL-1.2
+ *
+ * DeliverBatch — enqueues a content-sync batch into the gateway's RRCP
+ * spool (profiles/content-sync.md §4.1 and §5, rrcp repository) using
+ * the @reticulum/rrcp envelope codec and crash-safe spool: the batch
+ * payload (the #! stream string coming down the wire from BuildBatch's
+ * payload port) becomes a `cmd=content-sync` envelope, grade `G` — or
+ * `W` (bulk, custody-flagged) above the 64 KiB bearer comfort — with
+ * the profile's 30-day TTL.
+ *
+ * The `slot` and `rev` latches name the batch in the envelope args;
+ * `src`/`dst`/`cap` are the Dacar-provisioned deployment configuration
+ * (§6). The spool root is an absolute path (the @reticulum/rrcp Spool
+ * manages its own tree under it); the gateway default nests it inside
+ * the working root.
+ */
+
+// @ts-check
+import { Component } from "@noflo/assembly";
+import { Envelope, nodeFs as rrcpNodeFs, Spool } from "@reticulum/rrcp";
+
+/** Bulk grade threshold in bytes (content-sync §5: default 64 KiB). */
+export const BULK_THRESHOLD_BYTES = 64 * 1024;
+
+/** content-sync TTL in seconds (content-sync §5: 30 days). */
+export const CONTENT_SYNC_TTL_S = 30 * 24 * 3600;
+
+/**
+ * @param {{
+ *   spoolRoot?: string,
+ *   slot?: string,
+ *   rev?: string,
+ *   src?: string,
+ *   dst?: string,
+ *   cap?: string,
+ *   now?: () => number,
+ *   randomId?: () => string,
+ * }} [env]
+ * @returns {Component}
+ */
+export function createComponent(env = {}) {
+  const spoolRoot = env.spoolRoot ?? "";
+  const slotLatch = env.slot ?? "";
+  const revLatch = env.rev ?? "0";
+  const src = env.src ?? "";
+  const dst = env.dst ?? "";
+  const cap = env.cap ?? "";
+  const now = env.now ?? (() => Math.floor(Date.now() / 1000));
+  const randomId =
+    env.randomId ?? (() => crypto.randomUUID().replaceAll("-", "").slice(0, 8));
+
+  class DeliverBatch extends Component {
+    constructor() {
+      super({
+        description:
+          "Enqueue a content-sync batch into the RRCP spool (content-sync §4.1, §5)",
+        icon: "send",
+        inPorts: {
+          in: {
+            datatype: "all",
+            description:
+              "The batch stream string from BuildBatch's payload port",
+            required: true,
+          },
+          slot: {
+            datatype: "string",
+            control: true,
+            description: "Slot name for the envelope args (latched)",
+          },
+          rev: {
+            datatype: "string",
+            control: true,
+            description: "Slot revision for the envelope args (latched)",
+          },
+        },
+        outPorts: {
+          out: {
+            datatype: "object",
+            description: "Message with `job` (the spool path) and `grade` set",
+          },
+          error: {
+            datatype: "array",
+            description: "Standard error envelope [code, source, message]",
+          },
+        },
+      });
+    }
+
+    /**
+     * @param {{ hasData(port: string): boolean, getData(port: string): any }} input
+     * @param {{ done(): void, sendDone(map?: Record<string, unknown>): void }} output
+     */
+    async processMessage(input, output) {
+      if (!input.hasData("in")) return;
+      const msg = input.getData("in");
+      const payload =
+        typeof msg === "string"
+          ? msg
+          : typeof msg?.payload === "string"
+            ? msg.payload
+            : "";
+      if (!payload) {
+        output.sendDone({
+          error: [2, "sync/DeliverBatch", "message carries no payload"],
+        });
+        return;
+      }
+      if (!spoolRoot) {
+        output.sendDone({
+          error: [2, "sync/DeliverBatch", "spoolRoot must be configured"],
+        });
+        return;
+      }
+      for (const [name, value] of [
+        ["src", src],
+        ["dst", dst],
+        ["cap", cap],
+      ]) {
+        if (!value) {
+          output.sendDone({
+            error: [
+              2,
+              "sync/DeliverBatch",
+              `${name} must be configured (Dacar-provisioned per content-sync §6)`,
+            ],
+          });
+          return;
+        }
+      }
+      const slot = input.hasData("slot")
+        ? String(input.getData("slot")) || slotLatch
+        : slotLatch;
+      const rev = input.hasData("rev")
+        ? String(input.getData("rev")) || revLatch
+        : revLatch;
+      const bytes = new TextEncoder().encode(payload);
+      // Grade ladder (content-sync §5): batches ride G; the payload
+      // crosses the bulk threshold with custody, so a failed transfer
+      // restarts at the envelope level instead of burning the link
+      const grade = bytes.length > BULK_THRESHOLD_BYTES ? "W" : "G";
+      const envelope = new Envelope(
+        {
+          v: "1",
+          id: randomId(),
+          grade,
+          src,
+          dst,
+          created: String(now()),
+          ttl: String(CONTENT_SYNC_TTL_S),
+          ...(grade === "W" ? { flags: "custody" } : {}),
+          cmd: "content-sync",
+          args: `slot=${slot} rev=${rev}`,
+          cap,
+        },
+        bytes,
+      );
+      try {
+        const spool = new Spool(spoolRoot, rrcpNodeFs);
+        try {
+          const path = await spool.enqueue(envelope);
+          output.sendDone({
+            out: {
+              job: path,
+              grade,
+              slot,
+              rev,
+              payload_bytes: bytes.length,
+            },
+          });
+        } catch (err) {
+          output.sendDone({
+            error: [
+              1,
+              "sync/DeliverBatch",
+              err instanceof Error ? err.message : String(err),
+            ],
+          });
+        }
+      } catch (err) {
+        output.sendDone({
+          error: [
+            1,
+            "sync/DeliverBatch",
+            err instanceof Error ? err.message : String(err),
+          ],
+        });
+      }
+    }
+  }
+
+  return new DeliverBatch();
+}
+
+/**
+ * @returns {Component}
+ */
+export function getComponent() {
+  return createComponent();
+}

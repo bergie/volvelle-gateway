@@ -9,6 +9,11 @@ Portable NoFlo implementation of the Volvelle reader-bundle content gateway: the
 - Build pipeline components on the `@noflo/assembly` Assembly Line conventions (message envelope `msg.errors`, `relay`/`processMessage` hooks). Wrap regular library components with `asAssembly` instead of rewriting them.
 - Follow the component discovery layout rules in the migration document §1.1: `components/` for components, `graphs/` for `.fbp` graphs, `spec/` for fbp-spec `.rec` datasheets, `test/` for node:test suites. Plain ESM `.js`, never `.mjs`. No build step.
 
+## Dependencies
+
+- [`@reticulum/rrcp`](https://www.npmjs.com/package/@reticulum/rrcp) — the envelope codec and crash-safe spool for content-sync delivery (EUPL-1.2, the project's own protocol implementation). Never hand-roll RRCP wire formats.
+- Everything else is in-repo (`lib/`): spool message codec, MsgPack, ndb, HTML-to-Markdown, feed XML, batch stream. Ask before adding a dependency; licenses must be EUPL-1.2-compatible.
+
 ## Spec ownership
 
 - The spool message grammar is owned by `docs/components.md` §4 of the volvelle repository. The Content Sync profile, custody lifecycle, and gateway store semantics are owned by the rrcp repository. This repository implements those contracts and never redefines them.
@@ -36,6 +41,9 @@ Portable NoFlo implementation of the Volvelle reader-bundle content gateway: the
 - `lib/htmlmd.js` is a content-free HTML emitter with bounded, balanced scans. Any new stripping or structural rule comes with a test fixture, and every loop over the source must advance a cursor — the figcaption pass hung its first version by re-matching the same `<figure>`.
 - Regex literals get single backslashes; `new RegExp` string arguments get doubled ones. Files written through templating tools have doubled literal backslashes twice now — always run the test suite immediately after writing a regex-heavy file.
 - Line-record ndb (`lib/ndb.js` `parseNdbLines`/`serializeNdbLines`) escapes spaces and equals signs as %XX, so titles, URLs, and HTTP validators survive round trips. Single-record ndb keeps raw values; the two parsers are not interchangeable — the slot header is a line-record.
+- FBP DSL IIPs are JSON (numbers, quoted strings, objects, arrays parse in `@noflo/fbp` alpha), but bare `true`/`false` tokens do NOT — validation rejects them as node names. Use `1`/`0` or quoted strings, and coerce truthily in the component.
+- Ports deliver the packet, not a message envelope: a component emitting `sendDone({ payload: string })` puts the bare string on the wire. The receiving component must accept the value shape, not assume a field wrapper — DeliverBatch consumed strings after BuildBatch's payload port.
+- A `processMessage` that awaits anything must be `async` all the way — returning before the promise resolves fires `sendDone` after the caller's assertions (and NoFlo's activation bookkeeping) have moved on.
 - Env-injectable components must be **registered explicitly in every graph runner and graph test** (`loader.registerComponent(..., { getComponent: () => createComponent({ fs }) })`). A discovered component binds its default port — `NodeFs(process.cwd())` — and silently reads and writes the wrong tree. Found the hard way: an unbound RebuildRefs wrote `state/refs.tsv` into the repository root during the live demo.
 - The `@noflo/assembly` base **skips `relay()` for messages that already carry errors** (the validation gate). A component that must act on error-carrying messages — a terminal reducer like `fetch/Completion` — uses `processMessage` instead.
 

@@ -9,5 +9,5 @@
     "target": "ES2022",
     "skipLibCheck": true
   },
-  "include": ["components/", "test/"]
+  "include": ["components/", "test/", "types/"]
 }

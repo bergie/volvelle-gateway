@@ -1,0 +1,16 @@
+# Content-sync delivery line (volvelle-gateway prototype)
+#
+# Builds a content-sync batch for a slot (profiles/content-sync.md
+# §4.1) with article bodies inline and enqueues it into the gateway's
+# RRCP spool (§5 grades, §6 Dacar caps). The latches — slot, source and
+# destination node hashes, the Dacar cap, and the spool root — are
+# deployment configuration.
+#
+# FBP DSL per docs/file_formats.md §4.4.
+
+INPORT=Build.BUILD:BUILD
+OUTPORT=Deliver.OUT:OUT
+
+'reader-batch' -> SLOT Build(volvelle-gateway/BuildBatch)
+Build PAYLOAD -> IN Deliver(volvelle-gateway/DeliverBatch)
+Build ERROR -> IN Drop(core/Drop)

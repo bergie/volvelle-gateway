@@ -81,8 +81,10 @@ export function createComponent(env = {}) {
         });
         return;
       }
+      // The .fbp DSL carries JSON IIPs; any truthy latch value (the
+      // number 1, a boolean true, the string "true") enables bodies
       const bodies = input.hasData("bodies")
-        ? input.getData("bodies") === true
+        ? Boolean(input.getData("bodies"))
         : false;
       const slotBytes = fs.read(`slots/${slot}.ndb`);
       if (slotBytes === null) {

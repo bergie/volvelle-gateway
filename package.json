@@ -23,7 +23,8 @@
     "@noflo/assembly": "^2.0.0-alpha.17",
     "@noflo/assembly-utils": "^2.0.0-alpha.17",
     "@noflo/core": "^2.0.0-alpha.1",
-    "@noflo/noflo": "^2.0.0-alpha.17"
+    "@noflo/noflo": "^2.0.0-alpha.17",
+    "@reticulum/rrcp": "^0.4.1"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.0.0",
