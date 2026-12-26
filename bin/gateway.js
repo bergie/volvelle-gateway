@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { createNodeModulesRegistry, loadGraphFile } from "@noflo/loader-node";
 import * as noflo from "@noflo/noflo";
 import { createComponent as createBookFetch } from "../components/fetch/BookFetch.js";
+import { createComponent as createExtractBook } from "../components/fetch/ExtractBook.js";
 import { createComponent as createPoll } from "../components/fetch/PollFeed.js";
 import { createComponent as createOpml } from "../components/fetch/ReadOpml.js";
 import { createComponent as createPublish } from "../components/mailbox/Publish.js";
@@ -86,6 +87,9 @@ loader.registerComponent("volvelle-gateway", "Watch", {
 });
 loader.registerComponent("fetch", "BookFetch", {
   getComponent: () => createBookFetch({ fs }),
+});
+loader.registerComponent("fetch", "ExtractBook", {
+  getComponent: () => createExtractBook({ fs }),
 });
 loader.registerComponent("volvelle-gateway", "PoolLookup", {
   getComponent: () => createPoolLookup({ fs }),

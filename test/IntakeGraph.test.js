@@ -12,6 +12,7 @@ import { describe, it } from "node:test";
 import { createNodeModulesRegistry, loadGraphFile } from "@noflo/loader-node";
 import * as noflo from "@noflo/noflo";
 import { createComponent as createBookFetch } from "../components/fetch/BookFetch.js";
+import { createComponent as createExtractBook } from "../components/fetch/ExtractBook.js";
 import { createComponent as createGuard } from "../components/fetch/GuardUrl.js";
 import { createComponent as createHttpFetch } from "../components/fetch/HttpFetch.js";
 import { getComponent as createRouteKind } from "../components/fetch/RouteKind.js";
@@ -22,6 +23,7 @@ import { createComponent as createPoolLookup } from "../components/store/PoolLoo
 import { createComponent as createPoolRegister } from "../components/store/PoolRegister.js";
 import { parseMsgFile } from "../lib/msgfile.js";
 import { parseNdbBytes } from "../lib/ndb.js";
+import { makeOdyssey } from "./EpubFixture.js";
 import { MemoryFs } from "./helpers.js";
 
 const baseDir = new URL("../", import.meta.url).pathname;
@@ -83,6 +85,9 @@ async function makeLoader(fs, addresses, transport, bookTransport = undefined) {
             body: encoder.encode("PK fake"),
           })),
       }),
+  });
+  loader.registerComponent("fetch", "ExtractBook", {
+    getComponent: () => createExtractBook({ fs }),
   });
   return loader;
 }
@@ -448,7 +453,7 @@ describe("graphs/fetch-intake.fbp", () => {
       "00000001",
       "url: https://example.com/The_Odyssey.epub\nkind: book\n",
     );
-    const epub = encoder.encode("PK\x03\x04 fake epub");
+    const epub = makeOdyssey();
     const msg = await driveIntake(
       fs,
       ["93.184.216.34"],
@@ -468,6 +473,13 @@ describe("graphs/fetch-intake.fbp", () => {
     assert.deepEqual(msg.errors, []);
     assert.equal(msg.stored_path, "books/the-odyssey.epub");
     assert.deepEqual(fs.read("books/the-odyssey.epub"), epub);
+    // the pre-extracted cache: a fake single-page epub converts to one
+    // chapter, or fails to bad-epub — either way the outcome is recorded
+    assert.ok(
+      msg.chapters === undefined
+        ? msg.gate_reason === "bad-epub"
+        : msg.chapters >= 1,
+    );
     // no article pool object for a book
     assert.equal(fs.listFiles("web").length, 0);
     const completion = parseMsgFile(
