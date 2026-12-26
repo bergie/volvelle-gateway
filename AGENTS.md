@@ -36,6 +36,7 @@ Portable NoFlo implementation of the Volvelle reader-bundle content gateway: the
 - `lib/htmlmd.js` is a content-free HTML emitter with bounded, balanced scans. Any new stripping or structural rule comes with a test fixture, and every loop over the source must advance a cursor — the figcaption pass hung its first version by re-matching the same `<figure>`.
 - Regex literals get single backslashes; `new RegExp` string arguments get doubled ones. Files written through templating tools have doubled literal backslashes twice now — always run the test suite immediately after writing a regex-heavy file.
 - Line-record ndb (`lib/ndb.js` `parseNdbLines`/`serializeNdbLines`) escapes spaces and equals signs as %XX, so titles, URLs, and HTTP validators survive round trips. Single-record ndb keeps raw values; the two parsers are not interchangeable — the slot header is a line-record.
+- Env-injectable components must be **registered explicitly in every graph runner and graph test** (`loader.registerComponent(..., { getComponent: () => createComponent({ fs }) })`). A discovered component binds its default port — `NodeFs(process.cwd())` — and silently reads and writes the wrong tree. Found the hard way: an unbound RebuildRefs wrote `state/refs.tsv` into the repository root during the live demo.
 - The `@noflo/assembly` base **skips `relay()` for messages that already carry errors** (the validation gate). A component that must act on error-carrying messages — a terminal reducer like `fetch/Completion` — uses `processMessage` instead.
 
 ## Commits

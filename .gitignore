@@ -4,3 +4,5 @@ fbp.json
 .DS_Store
 coverage/
 tmp/
+state/
+var/

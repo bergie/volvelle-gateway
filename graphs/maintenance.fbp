@@ -1,0 +1,12 @@
+# Store maintenance line (volvelle-gateway prototype)
+#
+# The janitor sweep (profiles/content-sync.md §3.4): fires on a slow
+# interval from the daemon; deletes unreferenced, unpinned pool objects
+# past the grace window.
+#
+# FBP DSL per docs/file_formats.md §4.4.
+
+INPORT=Gc.JANITOR:JANITOR
+OUTPORT=Gc.OUT:OUT
+
+Gc(volvelle-gateway/GcPool)

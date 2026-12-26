@@ -5,12 +5,15 @@
 # dedup, the lossless <source:markdown> path with the §8.2 HTML
 # fallback, pool registration of bodies, the replace-class index slot
 # and the append-class item records (profiles/content-sync.md §2-§3).
+# After every poll the reference table rebuilds from the slot rows
+# (§3.4), so refcounts never drift.
 #
 # FBP DSL per docs/file_formats.md §4.4. The opml reader, poller, and
 # their transport/fs ports are injectable for tests.
 
 INPORT=Opml.POLL:POLL
-OUTPORT=Poll.OUT:OUT
+OUTPORT=Rebuild.OUT:OUT
 
 Opml(fetch/ReadOpml) OUT -> IN Poll(fetch/PollFeed)
 Opml ERROR -> IN Drop(core/Drop)
+Poll OUT -> IN Rebuild(volvelle-gateway/RebuildRefs)

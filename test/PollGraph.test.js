@@ -11,6 +11,7 @@ import * as noflo from "@noflo/noflo";
 import { createComponent as createPoll } from "../components/fetch/PollFeed.js";
 import { createComponent as createOpml } from "../components/fetch/ReadOpml.js";
 import { fnv1a64 } from "../components/NormalizeUrl.js";
+import { createComponent as createRefs } from "../components/store/RebuildRefs.js";
 import { parseNdbLines } from "../lib/ndb.js";
 import { MemoryFs } from "./helpers.js";
 
@@ -48,6 +49,10 @@ describe("graphs/feed-poll.fbp", () => {
             body: RSS,
           }),
         }),
+    });
+    // Env-bound: the discovered default would target process.cwd()
+    loader.registerComponent("volvelle-gateway", "RebuildRefs", {
+      getComponent: () => createRefs({ fs }),
     });
 
     const graph = await loadGraphFile(join(baseDir, "graphs/feed-poll.fbp"));

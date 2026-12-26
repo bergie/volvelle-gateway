@@ -23,6 +23,7 @@ import { createComponent as createPublish } from "../components/mailbox/Publish.
 import { createComponent as createWatch } from "../components/mailbox/Watch.js";
 import { createComponent as createPoolLookup } from "../components/store/PoolLookup.js";
 import { createComponent as createPoolRegister } from "../components/store/PoolRegister.js";
+import { createComponent as createRefs } from "../components/store/RebuildRefs.js";
 import { NodeFs } from "../lib/node-fs.js";
 
 const moduleDir = fileURLToPath(new URL("..", import.meta.url));
@@ -34,6 +35,7 @@ function parseArgs(argv) {
   let root = join(process.cwd(), "var");
   let intervalMs = 2000;
   let pollIntervalMs = 7200000;
+  let gcIntervalMs = 3600000;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--interval-ms") {
@@ -48,6 +50,12 @@ function parseArgs(argv) {
         console.error("gateway: --poll-interval-ms needs a positive integer");
         process.exit(2);
       }
+    } else if (arg === "--gc-interval-ms") {
+      gcIntervalMs = Number.parseInt(argv[++i] ?? "", 10);
+      if (!Number.isSafeInteger(gcIntervalMs) || gcIntervalMs <= 0) {
+        console.error("gateway: --gc-interval-ms needs a positive integer");
+        process.exit(2);
+      }
     } else if (!arg.startsWith("-")) {
       root = resolve(arg);
     } else {
@@ -55,14 +63,17 @@ function parseArgs(argv) {
       process.exit(2);
     }
   }
-  return { root, intervalMs, pollIntervalMs };
+  return { root, intervalMs, pollIntervalMs, gcIntervalMs };
 }
 
-const { root, intervalMs, pollIntervalMs } = parseArgs(process.argv.slice(2));
+const { root, intervalMs, pollIntervalMs, gcIntervalMs } = parseArgs(
+  process.argv.slice(2),
+);
 const fs = new NodeFs(root);
 console.log(`gateway: working root ${root}`);
 console.log(`gateway: polling spool/out/fetch every ${intervalMs}ms`);
 console.log(`gateway: polling feeds every ${pollIntervalMs}ms`);
+console.log(`gateway: running the pool janitor every ${gcIntervalMs}ms`);
 
 const registry = await createNodeModulesRegistry(moduleDir, {});
 const loader = new noflo.ComponentLoader({ registry });
@@ -161,6 +172,9 @@ loader.registerComponent("fetch", "ReadOpml", {
 loader.registerComponent("fetch", "PollFeed", {
   getComponent: () => createPoll({ fs }),
 });
+loader.registerComponent("volvelle-gateway", "RebuildRefs", {
+  getComponent: () => createRefs({ fs }),
+});
 const feeds = await bootGraph(pollGraph, "poll", "out", (msg) => {
   const failures = /** @type {Error[]} */ (msg.errors ?? []);
   if (failures.length > 0) {
@@ -173,19 +187,36 @@ const feeds = await bootGraph(pollGraph, "poll", "out", (msg) => {
   );
 });
 
+// The maintenance line: the pool janitor sweep
+const gcGraph = await loadGraphFile(join(moduleDir, "graphs/maintenance.fbp"));
+const maintenance = await bootGraph(gcGraph, "janitor", "out", (msg) => {
+  const deleted = /** @type {string[]} */ (msg.deleted ?? []);
+  if (deleted.length > 0) {
+    console.log(
+      `gateway: gc collected ${deleted.length} object(s), ${msg.kept} kept`,
+    );
+  }
+});
+
 const timer = setInterval(() => {
   intake.poll.post(new noflo.IP("data", null));
 }, intervalMs);
 const feedTimer = setInterval(() => {
   feeds.poll.post(new noflo.IP("data", null));
 }, pollIntervalMs);
+const gcTimer = setInterval(() => {
+  maintenance.poll.post(new noflo.IP("data", null));
+}, gcIntervalMs);
 
 const shutdown = () => {
   clearInterval(timer);
   clearInterval(feedTimer);
-  Promise.allSettled([intake.network.stop(), feeds.network.stop()]).finally(
-    () => process.exit(0),
-  );
+  clearInterval(gcTimer);
+  Promise.allSettled([
+    intake.network.stop(),
+    feeds.network.stop(),
+    maintenance.network.stop(),
+  ]).finally(() => process.exit(0));
 };
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
