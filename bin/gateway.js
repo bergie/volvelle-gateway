@@ -13,7 +13,7 @@
 // Usage: node bin/gateway.js [working-root] [--interval-ms <ms>]
 //        [--poll-interval-ms <ms>]
 
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createNodeModulesRegistry, loadGraphFile } from "@noflo/loader-node";
@@ -264,6 +264,22 @@ if (config.deliverEnabled) {
     );
     pending.resolve(msg);
   });
+  // Deliver the store's existing slots once at startup: content fetched
+  // while delivery was disabled (or before the latches existed) still
+  // reaches the receiver, whose rev comparison dedups the re-delivery.
+  const deliverExisting = async () => {
+    let entries;
+    try {
+      entries = readdirSync(join(root, "slots"));
+    } catch {
+      return;
+    }
+    for (const entry of entries.sort()) {
+      if (!entry.endsWith(".ndb")) continue;
+      await deliverSlot(entry.slice(0, -4));
+    }
+  };
+  deliverExisting().catch(() => {});
 }
 
 /**
@@ -368,6 +384,9 @@ const timer = setInterval(() => {
 const feedTimer = setInterval(() => {
   feeds.poll.post(new noflo.IP("data", null));
 }, pollIntervalMs);
+// poll once at startup so a fresh subscription list is served without
+// waiting a full interval
+feeds.poll.post(new noflo.IP("data", null));
 const gcTimer = setInterval(() => {
   maintenance.poll.post(new noflo.IP("data", null));
 }, gcIntervalMs);
