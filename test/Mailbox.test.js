@@ -305,6 +305,26 @@ describe("msgfile", () => {
     assert.equal(parsed.value.body.text, "line one\nline two");
     assert.deepEqual(parsed.value.body.rows, [["a", "b"]]);
   });
+
+  it("rejects field lines without the key: value space separator", () => {
+    // a missing separator would otherwise be accepted with the value's
+    // first character silently dropped (slice(sep + 2))
+    for (const line of ["id:00000001", "id :00000001", "id:"]) {
+      const parsed = parseMsgFile(
+        encoder.encode(`schema: test\n\n${line}\n--end--\n`),
+        "test",
+      );
+      assert.ok(!parsed.ok, line);
+      assert.match(parsed.reason, /expected key: value/);
+    }
+    // an empty value rides the separator: `key: ` parses as ''
+    const empty = parseMsgFile(
+      encoder.encode("schema: test\n\nnote: \n--end--\n"),
+      "test",
+    );
+    assert.ok(empty.ok);
+    assert.equal(empty.value.body.note, "");
+  });
 });
 
 describe("lib/node-fs.js", () => {
