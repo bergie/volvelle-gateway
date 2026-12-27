@@ -217,12 +217,15 @@ const intake = await bootGraph(graph, "poll", "out", (msg) => {
 const config = readConfig(fs, process.env, join(root, "rrcp-spool"));
 if (!config.deliverEnabled) {
   console.log(
-    "gateway: delivery disabled (missing src/dst/cap/spool root in gateway.conf or environment)",
+    "gateway: delivery disabled (missing src/cap/routes in gateway.conf or environment)",
   );
 } else {
   console.log(
-    `gateway: delivering to ${config.dst.slice(0, 8)}… via spool ${config.spoolRoot}`,
+    `gateway: delivering to ${config.routes.length} route(s) via spool ${config.spoolRoot}`,
   );
+  for (const route of config.routes) {
+    console.log(`gateway:   route ${route.name} → ${route.dst.slice(0, 8)}…`);
+  }
 }
 
 // The content-sync delivery line, wired only when configured. One
@@ -283,8 +286,9 @@ if (config.deliverEnabled) {
 }
 
 /**
- * Deliver one slot through the sync line: latch the slot, fire build,
- * await the delivery result. Sequential by design (one pending slot).
+ * Deliver one slot through the sync line to every route: latch the
+ * slot, fire build once per route with that route's dst, await each
+ * delivery result. Sequential by design (one pending slot).
  *
  * @param {string} slot
  * @returns {Promise<void>}
@@ -292,21 +296,34 @@ if (config.deliverEnabled) {
 async function deliverSlot(slot) {
   if (!sync) return;
   if (pendingDelivery) return; // one delivery at a time; the next poll re-offers
-  const done = new Promise(
-    (/** @type {(msg: Record<string, any>) => void} */ resolve) => {
-      pendingDelivery = { slot, resolve };
-    },
-  );
-  const slotSocket = noflo.internalSocket.createSocket();
-  /** @type {any} */ (
-    sync.network.getNode("Build")
-  ).component.inPorts.ports.slot.attach(slotSocket);
-  slotSocket.post(new noflo.IP("data", slot));
-  sync.poll.post(new noflo.IP("data", null));
-  await Promise.race([
-    done,
-    new Promise((resolve) => setTimeout(resolve, 60000)),
-  ]);
+  for (const route of config.routes) {
+    const done = new Promise(
+      (/** @type {(msg: Record<string, any>) => void} */ resolve) => {
+        pendingDelivery = { slot, resolve };
+      },
+    );
+    const buildNode = /** @type {any} */ (sync.network.getNode("Build"))
+      .component;
+    const slotSocket = noflo.internalSocket.createSocket();
+    buildNode.inPorts.ports.slot.attach(slotSocket);
+    slotSocket.post(new noflo.IP("data", slot));
+    const deliverNode = /** @type {any} */ (sync.network.getNode("Deliver"))
+      .component;
+    const dstSocket = noflo.internalSocket.createSocket();
+    deliverNode.inPorts.ports.dst.attach(dstSocket);
+    dstSocket.post(new noflo.IP("data", route.dst));
+    const capSocket = noflo.internalSocket.createSocket();
+    deliverNode.inPorts.ports.cap.attach(capSocket);
+    capSocket.post(new noflo.IP("data", route.cap || config.cap));
+    sync.poll.post(new noflo.IP("data", null));
+    await Promise.race([
+      done,
+      new Promise((resolve) => setTimeout(resolve, 60000)),
+    ]);
+    slotSocket.detach();
+    dstSocket.detach();
+    capSocket.detach();
+  }
 }
 
 // The feed-poll line

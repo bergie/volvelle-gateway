@@ -74,6 +74,18 @@ export function createComponent(env = {}) {
             control: true,
             description: "Slot revision for the envelope args (latched)",
           },
+          dst: {
+            datatype: "string",
+            control: true,
+            description:
+              "Destination node hash for this delivery (overrides the latch; the route table)",
+          },
+          cap: {
+            datatype: "string",
+            control: true,
+            description:
+              "Capability token for this delivery (overrides the latch; per-route caps)",
+          },
         },
         outPorts: {
           out: {
@@ -113,10 +125,18 @@ export function createComponent(env = {}) {
         });
         return;
       }
+      // The route-table ports override the latches: the daemon attaches
+      // per-route dst/cap sockets when delivering to N destinations
+      const effectiveDst = input.hasData("dst")
+        ? String(input.getData("dst")) || dst
+        : dst;
+      const effectiveCap = input.hasData("cap")
+        ? String(input.getData("cap")) || cap
+        : cap;
       for (const [name, value] of [
         ["src", src],
-        ["dst", dst],
-        ["cap", cap],
+        ["dst", effectiveDst],
+        ["cap", effectiveCap],
       ]) {
         if (!value) {
           output.sendDone({
@@ -153,13 +173,13 @@ export function createComponent(env = {}) {
           id: randomId(),
           grade,
           src,
-          dst,
+          dst: effectiveDst,
           created: String(now()),
           ttl: String(CONTENT_SYNC_TTL_S),
           ...(grade === "W" ? { flags: "custody" } : {}),
           cmd: "content-sync",
           args: `slot=${batchSlot} rev=${batchRev}`,
-          cap,
+          cap: effectiveCap,
         },
         bytes,
       );

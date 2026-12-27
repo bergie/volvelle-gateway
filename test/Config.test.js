@@ -60,3 +60,62 @@ describe("lib/config.js", () => {
     assert.equal(config.deliverEnabled, true);
   });
 });
+
+describe("lib/config.js route table", () => {
+  it("parses route.<name> lines into routes", () => {
+    const fs = new MemoryFs();
+    fs.write(
+      "gateway.conf",
+      encoder.encode(
+        "src=aabbaabbaabbaabbaabbaabbaabbaabb\ncap=tok\nroute.laptop=00110011001100110011001100110011\nroute.phone=00220022002200220022002200220022\n",
+      ),
+    );
+    const config = readConfig(fs, {});
+    assert.equal(config.deliverEnabled, true);
+    assert.equal(config.routes.length, 2);
+    assert.deepEqual(config.routes[0], {
+      name: "laptop",
+      dst: "00110011001100110011001100110011",
+      cap: "",
+    });
+    assert.equal(config.routes[1].name, "phone");
+    assert.equal(config.routes[1].dst, "00220022002200220022002200220022");
+  });
+
+  it("legacy dst becomes the default route", () => {
+    const fs = new MemoryFs();
+    fs.write(
+      "gateway.conf",
+      encoder.encode(
+        "src=aabbaabbaabbaabbaabbaabbaabbaabb\ndst=00110011001100110011001100110011\ncap=tok\n",
+      ),
+    );
+    const config = readConfig(fs, {});
+    assert.equal(config.routes.length, 1);
+    assert.equal(config.routes[0].name, "default");
+    assert.equal(config.routes[0].dst, "00110011001100110011001100110011");
+    assert.equal(config.dst, "00110011001100110011001100110011");
+  });
+
+  it("cap.<name> overrides the global cap per route", () => {
+    const fs = new MemoryFs();
+    fs.write(
+      "gateway.conf",
+      encoder.encode(
+        "src=aabbaabbaabbaabbaabbaabbaabbaabb\ncap=tok\ncap.phone=phonetok\nroute.laptop=00110011001100110011001100110011\nroute.phone=00220022002200220022002200220022\n",
+      ),
+    );
+    const config = readConfig(fs, {});
+    assert.equal(config.routes[0].cap, "");
+    assert.equal(config.routes[1].cap, "phonetok");
+  });
+
+  it("stays disabled with routes but no cap", () => {
+    const fs = new MemoryFs();
+    fs.write(
+      "gateway.conf",
+      encoder.encode("src=a\nroute.laptop=00110011001100110011001100110011\n"),
+    );
+    assert.equal(readConfig(fs, {}).deliverEnabled, false);
+  });
+});
