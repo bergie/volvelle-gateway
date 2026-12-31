@@ -98,6 +98,7 @@ function parseArgs(argv) {
 const { root, intervalMs, pollIntervalMs, gcIntervalMs, wallabagIntervalMs } =
   parseArgs(process.argv.slice(2));
 const fs = new NodeFs(root);
+const config = readConfig(fs, process.env, join(root, "rrcp-spool"));
 // the gateway owns its working-root layout: create the store areas and
 // the spool/state directories on boot so a fresh root just works
 for (const dir of [
@@ -150,7 +151,8 @@ loader.registerComponent("volvelle-gateway", "Completion", {
   getComponent: () => createCompletion({ fs }),
 });
 loader.registerComponent("volvelle-gateway", "HttpFetch", {
-  getComponent: () => createHttpFetch({ fs }),
+  getComponent: () =>
+    createHttpFetch({ fs, curlBin: config.curlBin || undefined }),
 });
 loader.registerComponent("volvelle-gateway", "PoolLookup", {
   getComponent: () => createPoolLookup({ fs }),
@@ -264,10 +266,9 @@ const intake = await bootGraph(
   "inject",
 );
 
-// Deployment configuration: delivery latches (content-sync §6) from
-// gateway.conf in the working root, overridden by environment. The
-// RRCP spool defaults inside the working root.
-const config = readConfig(fs, process.env, join(root, "rrcp-spool"));
+// Deployment configuration: delivery latches (content-sync §6) and
+// the transport latch from gateway.conf in the working root, overridden
+// by environment. The RRCP spool defaults inside the working root.
 if (!config.deliverEnabled) {
   console.log(
     "gateway: delivery disabled (missing src/cap/routes in gateway.conf or environment)",

@@ -84,6 +84,8 @@ The RRCP spool defaults to `<working-root>/rrcp-spool`. Set `spool_root` to use 
 
 A real deployment uses the `rrcp-provision` tool from the rrcp package. Use it to set the node hashes and the capability token. Do not invent values in production.
 
+The transport latch `curl_bin` points at a curl-impersonate binary (for example `curl-impersonate-chrome`). When set, Stage 1 fetches drive through it hop by hop with the BonBon headers. The binary supplies the browser TLS fingerprint. The environment variable is `GATEWAY_CURL_BIN`.
+
 The delivery line grades the envelope `G`. A batch payload above 64 KiB rides grade `W` with the custody flag. The envelope TTL is 30 days.
 
 ## Configure Wallabag sync
@@ -186,7 +188,7 @@ The URL ledger carries one row per known link: `<url_hash>⇥<prio>⇥<target_or
 ## Limits
 
 - The quality gate marks pages with a paywall or a bot challenge as `NEEDS_BROWSER`. The gateway does not run a browser. Jobs in the `NEEDS_BROWSER` state wait with a machine-readable reason.
-- The default HTTP transport uses the platform `fetch`. A production deployment can replace it with the curl-impersonate transport.
+- The default HTTP transport uses the platform `fetch`. Set the `curl_bin` latch to drive Stage 1 through a curl-impersonate binary. The binary must not follow redirects itself, because the gateway owns the guarded hops.
 - The gateway processes `kind: article`, `kind: book`, and `kind: catalog-search` jobs. A book download stores the EPUB file under `books/` and pre-extracts the chapters as Markdown under `doc/<url_hash>/`. A catalog search stores the rendered page under `opds/<url_hash>/`. An image download stores the dithered 1-bit Netpbm raster under `img/<url_hash>.pbm`. PNG images convert. JPEG and WebP fail with `unsupported-image` (no decoder yet).
 - The Gemini fetch leg speaks `gemini://` over TLS with strict certificate verification. A self-signed capsule fails until TOFU trust storage lands. The Gemini protocol has no conditional fetch, so every capsule fetch transfers the body.
 - The wallabag sync stores the content that the wallabag instance holds. It does not run the wallabag fetcher or the quality gate on that path. The sync deduplicates on the entry id and the content bytes, so a refetch that fills in content re-stores the entry.

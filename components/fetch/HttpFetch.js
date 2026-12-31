@@ -37,6 +37,7 @@
 import dns from "node:dns";
 // @ts-check
 import { Component, fail } from "@noflo/assembly";
+import { curlImpersonateRequest } from "../../lib/curlimpersonate.js";
 import { geminiRequest } from "../../lib/gemini.js";
 import {
   cacheSiteOutline,
@@ -135,7 +136,54 @@ async function defaultLookup(hostname) {
  * @param {(hostname: string) => Promise<string[]>} lookup
  * @returns {Promise<HttpResponse>}
  */
-async function followRedirects(url, headers, lookup) {
+/**
+ * One request primitive: a single hop, no redirect following.
+ *
+ * @typedef {(url: string, headers: Record<string, string>) => Promise<{ status: number, headers: Record<string, string>, body: string }>} RequestOnce
+ */
+
+/**
+ * The platform-fetch single-hop primitive.
+ *
+ * @type {RequestOnce}
+ */
+async function platformRequestOnce(url, headers) {
+  const response = await fetch(url, {
+    headers,
+    redirect: "manual",
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+  const location = response.headers.get("location");
+  /** @type {Record<string, string>} */
+  const flatHeaders = {};
+  response.headers.forEach((value, key) => {
+    flatHeaders[key.toLowerCase()] = value;
+  });
+  const body = await response.text();
+  return {
+    status: response.status,
+    headers: { ...flatHeaders, ...(location ? { location } : {}) },
+    body,
+  };
+}
+
+/**
+ * Follow a redirect chain manually with a bounded hop count and the SSRF
+ * address guard on every hop.
+ *
+ * @param {string} url
+ * @param {Record<string, string>} headers
+ * @param {(hostname: string) => Promise<string[]>} lookup
+ * @param {RequestOnce} [requestOnce] the per-hop primitive (default:
+ *   the platform fetch; a curl-impersonate transport swaps in)
+ * @returns {Promise<HttpResponse>}
+ */
+async function followRedirects(
+  url,
+  headers,
+  lookup,
+  requestOnce = platformRequestOnce,
+) {
   let current = url;
   for (let hop = 0; hop <= REDIRECT_LIMIT; hop++) {
     const parsed = new URL(current);
@@ -143,17 +191,8 @@ async function followRedirects(url, headers, lookup) {
       throw new Error(`url-unsafe: scheme ${parsed.protocol} refused`);
     }
     await guardAddress(parsed, lookup);
-    const response = await fetch(current, {
-      headers,
-      redirect: "manual",
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
-    const location = response.headers.get("location");
-    /** @type {Record<string, string>} */
-    const flatHeaders = {};
-    response.headers.forEach((value, key) => {
-      flatHeaders[key.toLowerCase()] = value;
-    });
+    const response = await requestOnce(current, headers);
+    const location = response.headers.location ?? "";
     if (
       response.status >= 300 &&
       response.status < 400 &&
@@ -163,11 +202,10 @@ async function followRedirects(url, headers, lookup) {
       current = new URL(location, current).toString();
       continue;
     }
-    const body = await response.text();
     return {
       status: response.status,
-      headers: { ...flatHeaders, ...(location ? { location } : {}) },
-      body,
+      headers: { ...response.headers, ...(location ? { location } : {}) },
+      body: response.body,
       finalUrl: current,
     };
   }
@@ -177,16 +215,33 @@ async function followRedirects(url, headers, lookup) {
 }
 
 /**
- * @param {{ transport?: HttpTransport, geminiTransport?: GeminiTransport, lookup?: (hostname: string) => Promise<string[]>, fs?: import("../../lib/fs-port.js").FsPort }} [env]
+ * @param {{ transport?: HttpTransport, geminiTransport?: GeminiTransport, lookup?: (hostname: string) => Promise<string[]>, fs?: import("../../lib/fs-port.js").FsPort, curlBin?: string, curlRunner?: (bin: string, args: string[]) => Promise<Buffer | Uint8Array | string> }} [env]
  * @returns {Component}
  */
 export function createComponent(env = {}) {
   /** @type {(hostname: string) => Promise<string[]>} */
   const lookup = env.lookup ?? defaultLookup;
+  // The per-hop primitive: the curl-impersonate binary when the
+  // deployment latch points at one (§9.3 Stage 1), else the platform
+  // fetch. Both ride the same guarded redirect flow.
+  const requestOnce = /** @type {RequestOnce} */ (
+    env.curlBin
+      ? (hopUrl, hopHeaders) =>
+          curlImpersonateRequest(
+            /** @type {string} */ (env.curlBin),
+            hopUrl,
+            hopHeaders,
+            {
+              runner: env.curlRunner,
+            },
+          )
+      : platformRequestOnce
+  );
   /** @type {HttpTransport} */
   const transport =
     env.transport ??
-    ((url, options) => followRedirects(url, options.headers, lookup));
+    ((url, options) =>
+      followRedirects(url, options.headers, lookup, requestOnce));
   /** @type {GeminiTransport} */
   const geminiTransport = env.geminiTransport ?? geminiRequest;
   /** @type {import("../../lib/fs-port.js").FsPort | null} */

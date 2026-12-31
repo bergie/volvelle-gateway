@@ -952,3 +952,63 @@ describe("fetch/HttpFetch BonBon outlines", () => {
     );
   });
 });
+
+describe("fetch/HttpFetch curl-impersonate latch", () => {
+  it("drives the guarded redirect flow through the binary transport", async () => {
+    /** @type {string[][]} */
+    const calls = [];
+    const fetcher = createHttpFetch({
+      curlBin: "/usr/local/bin/curl-impersonate-chrome",
+      curlRunner: async (bin, args) => {
+        calls.push([bin, ...args]);
+        const urlArg = args[args.indexOf("--url") + 1];
+        if (urlArg === "https://example.org/old") {
+          return Buffer.from(
+            "HTTP/2 301\r\nlocation: https://example.org/final/\r\n\r\n",
+          );
+        }
+        return Buffer.from(
+          'HTTP/2 200\r\ncontent-type: text/markdown\r\netag: "c9"\r\n\r\n# Moved body',
+        );
+      },
+      lookup: async () => ["93.184.216.34"],
+    });
+    const msg = await relay(fetcher, {
+      errors: [],
+      url: "https://example.org/old",
+      url_hash: "1a2b3c4d5e6f7a8b",
+      kind: "article",
+    });
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0][0], "/usr/local/bin/curl-impersonate-chrome");
+    // the BonBon header rides the binary invocation
+    const headerIndex = calls[0].indexOf("--header");
+    assert.equal(
+      calls[0][headerIndex + 1],
+      "Accept: text/markdown, text/x-opml",
+    );
+    // the redirect hop re-canonicalizes (§4)
+    assert.equal(msg.status, 200);
+    assert.equal(msg.url, "https://example.org/final");
+    assert.equal(msg.body_kind, "markdown");
+    assert.equal(msg.resp_etag, '"c9"');
+  });
+
+  it("keeps transport failures for the wayback path", async () => {
+    const fetcher = createHttpFetch({
+      curlBin: "/usr/local/bin/curl-impersonate-chrome",
+      curlRunner: async () => {
+        throw new Error("fetch-failed: curl 6: Could not resolve host");
+      },
+      lookup: async () => ["93.184.216.34"],
+    });
+    const msg = await relay(fetcher, {
+      errors: [],
+      url: "https://example.org/ghost",
+      url_hash: "2b3c4d5e6f7a8b9c",
+      kind: "article",
+    });
+    assert.equal(msg.errors.length, 1);
+    assert.match(msg.errors[0].message, /curl 6/);
+  });
+});
