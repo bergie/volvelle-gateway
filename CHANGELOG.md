@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - Moved `@noflo/loader-node` from `devDependencies` to `dependencies`: `bin/gateway.js` imports it at runtime, so production-only installs failed to start
+- `fetch/PollFeed` omits empty `url_hash` and `title` keys from slot item rows per the line-record grammar: guid-only feeds (items without a link, for example still-drinking.org) rejected the whole slot with `url_hash is not a non-empty string`. `RebuildRefs` already skips rows without `url_hash`, so absent keys are safe downstream
 
 ### Added
 

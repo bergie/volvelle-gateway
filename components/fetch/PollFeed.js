@@ -319,11 +319,15 @@ export function createComponent(env = {}) {
         const freshItem = /** @type {typeof item & { guidHash: string }} */ (
           item
         );
+        // Line-record grammar: only present keys serialize, so empty
+        // url_hash (guid-only items) and title (untitled items) stay
+        // absent instead of rejecting the whole slot
+        const itemTitle = item.title.replace(/\s+/g, " ").trim();
         newItems.push({
           cursor: String(cursor),
           guid_hash: freshItem.guidHash,
-          url_hash: urlHash,
-          title: item.title.replace(/\s+/g, " ").trim(),
+          ...(urlHash ? { url_hash: urlHash } : {}),
+          ...(itemTitle ? { title: itemTitle } : {}),
           published: String(item.published || parseTimestamp("") || 0),
         });
         if (
