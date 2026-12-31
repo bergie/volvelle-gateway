@@ -258,4 +258,31 @@ describe("graphs/feed-poll.fbp", () => {
     assert.equal(fs.read(`web/${fnv1a64("https://example.com/entry")}`), null);
   });
 
+  it("emits the assembly envelope (errors array) from ReadOpml", async () => {
+    // Downstream fail() appends to msg.errors; a message without the
+    // envelope crashes the relay path (found on the live local run)
+    const fs = new MemoryFs();
+    fs.write("notes/feeds.opml", encoder.encode(OPML));
+    const opml = createOpml({ fs });
+    /** @type {Record<string, any>} */
+    let sent = {};
+    opml.processMessage(
+      {
+        hasData: (/** @type {string} */ port) => port === "poll",
+        getData: (/** @type {string} */ port) =>
+          port === "poll" ? null : undefined,
+      },
+      {
+        /** @param {Record<string, unknown>} map */
+        send(map) {
+          sent = /** @type {Record<string, any>} */ (map?.out ?? {});
+        },
+        done() {},
+      },
+    );
+    assert.deepEqual(sent.errors, []);
+    assert.equal(sent.feed, "https://example.com/feed.xml");
+    assert.equal(sent.slug, "test-feed");
+    assert.equal(sent.title, "Test Feed");
+  });
 });

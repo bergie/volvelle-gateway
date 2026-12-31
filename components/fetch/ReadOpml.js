@@ -121,7 +121,10 @@ export function createComponent(env = {}) {
       }
       const opml = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
       for (const entry of parseOpmlFeeds(opml)) {
-        output.send({ out: entry });
+        // Assembly envelope: every message on the wire carries the
+        // errors array, so downstream fail() appends work (RecordToMsg
+        // convention)
+        output.send({ out: { errors: [], ...entry } });
       }
       output.done();
     }
