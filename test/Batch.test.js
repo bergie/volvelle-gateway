@@ -235,7 +235,9 @@ describe("sync/BuildBatch", () => {
       parsed.value.blocks.map((block) => block.kind),
       ["slot", "item"],
     );
-    assert.deepEqual(parsed.value.refs, [["wallabag-main", "2222222222222222"]]);
+    assert.deepEqual(parsed.value.refs, [
+      ["wallabag-main", "2222222222222222"],
+    ]);
   });
 
   it("rejects a non-index slot name", async () => {

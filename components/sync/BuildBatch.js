@@ -80,7 +80,11 @@ export function createComponent(env = {}) {
       // events-<slug> (reader.md §9.5, ttl-class event blocks)
       if (
         typeof slot !== "string" ||
-        !(slot.startsWith("feed-") || slot.startsWith("wallabag-") || slot.startsWith("events-")) ||
+        !(
+          slot.startsWith("feed-") ||
+          slot.startsWith("wallabag-") ||
+          slot.startsWith("events-")
+        ) ||
         slot.includes("/")
       ) {
         output.sendDone({
