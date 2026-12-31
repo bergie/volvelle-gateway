@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  volvelle-gateway launchd template (macOS).
+  Copy to ~/Library/LaunchAgents/org.volvelle.gateway.plist and edit the
+  paths: the node binary, the checkout, and the working root. The
+  working root carries notes/, spool/, and gateway.conf.
+-->
+<plist version="1.0">
+  <dict>
+    <key>Label</key>
+    <string>org.volvelle.gateway</string>
+    <key>ProgramArguments</key>
+    <array>
+      <string>/opt/homebrew/bin/node</string>
+      <string>/Users/bergie/Projects/volvelle-gateway/bin/gateway.js</string>
+      <string>/Users/bergie/Vault</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+    <key>ProcessType</key>
+    <string>Background</string>
+    <key>StandardOutPath</key>
+    <string>/Users/bergie/Library/Logs/volvelle-gateway.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/bergie/Library/Logs/volvelle-gateway.log</string>
+    <!--
+    <key>EnvironmentVariables</key>
+    <dict>
+      <key>GATEWAY_CURL_BIN</key>
+      <string>/usr/local/bin/curl-impersonate-chrome</string>
+    </dict>
+    -->
+  </dict>
+</plist>

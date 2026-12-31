@@ -1,0 +1,22 @@
+# volvelle-gateway systemd template (Linux: boat Pi, shore node).
+# Copy to /etc/systemd/system/volvelle-gateway.service and edit the
+# user, the checkout path, and the working root. The working root
+# carries notes/, spool/, and gateway.conf.
+[Unit]
+Description=Volvelle content gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=volvelle
+Group=volvelle
+ExecStart=/usr/bin/node /opt/volvelle-gateway/bin/gateway.js /srv/volvelle
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+# Optional: the curl-impersonate transport latch (reader.md §9.3).
+#Environment=GATEWAY_CURL_BIN=/usr/local/bin/curl-impersonate-chrome
+
+[Install]
+WantedBy=multi-user.target

@@ -108,6 +108,21 @@ The access token cache lives in `state/wallabag-<name>.ndb`. Delete the cache fi
 
 The first poll stores the newest 50 entries. Later polls store the entries that changed since the last poll. The poller does not prune old items, because a wallabag account is an archive, not a stream. When wallabag captures content for an entry later, the next poll stores the content again with a revision bump.
 
+## Deploy the gateway as a service
+
+The repository ships a launchd template under `deployment/launchd/` and a systemd template under `deployment/systemd/`. Both templates run the daemon over a working root and restart it on failure.
+
+Provision the identities first. The `rrcp-provision` command ships with the rrcp package:
+
+    rrcp-provision identity <working-root>/identity.key
+    rrcp-provision owner <working-root>/owner.identity
+
+The identity command prints the node identity hash and the destination hash. The identity hash is the `src` value of `gateway.conf`. The destination hash is the value that clients configure as their peer. The owner identity is the Dacar trust anchor; mint the capability grant with the dacar CLI and put the grant hex into `cap`:
+
+    dacar grant <client-hash> write rrcp:sync:<share> --no-apply -o grant.hex
+
+Write `gateway.conf` in the working root with the delivery latches (`src`, `dst` or `route.<name>`, and `cap`), and set `curl_bin` when the host runs a curl-impersonate binary.
+
 ## Run a backup gateway
 
 A backup gateway is a gateway instance that runs while the primary gateway node is offline. The backup polls the feed subscriptions and drains the fetch spool. The working root has no `gateway.conf`, so the gateway fetches and stores. It does not deliver.
