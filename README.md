@@ -181,7 +181,7 @@ The janitor deletes a pool object when no slot references it and no client pins 
 - The quality gate marks pages with a paywall or a bot challenge as `NEEDS_BROWSER`. The gateway does not run a browser. Jobs in the `NEEDS_BROWSER` state wait with a machine-readable reason.
 - The default HTTP transport uses the platform `fetch`. A production deployment can replace it with the curl-impersonate transport.
 - The gateway processes `kind: article`, `kind: book`, and `kind: catalog-search` jobs. A book download stores the EPUB file under `books/` and pre-extracts the chapters as Markdown under `doc/<url_hash>/`. A catalog search stores the rendered page under `opds/<url_hash>/`. An image download stores the dithered 1-bit Netpbm raster under `img/<url_hash>.pbm`. PNG images convert. JPEG and WebP fail with `unsupported-image` (no decoder yet).
-- Gemini URLs pass the security guard. The transport does not speak the Gemini protocol yet.
+- The Gemini fetch leg speaks `gemini://` over TLS with strict certificate verification. A self-signed capsule fails until TOFU trust storage lands. The Gemini protocol has no conditional fetch, so every capsule fetch transfers the body.
 - The wallabag sync stores the content that the wallabag instance holds. It does not run the wallabag fetcher or the quality gate on that path. The sync deduplicates on the entry id and the content bytes, so a refetch that fills in content re-stores the entry.
 - A GitHub `blob` URL stores the GitHub page with the article. Use the `raw.githubusercontent.com` URL to store only the article.
 - The batch codec and the delivery path are prototype grade. Set real capability tokens before you operate a mesh.

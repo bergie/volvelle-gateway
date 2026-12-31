@@ -17,6 +17,10 @@
  * - Redirect chains resolve per hop with a bounded hop count, and every
  *   hop passes the SSRF address guard; the final URL is canonical
  *   (§3.2), re-normalized and re-hashed when it differs.
+ * - Gemini URLs (reader.md §9.3 Stage 1): one TLS request on port 1965,
+ *   bounded and re-guarded redirect hops, 2x text/gemini emitted as
+ *   body_kind "gemtext" for conversion. The protocol has no conditional
+ *   fetch; strict TLS (TOFU trust storage is a later decision).
  *
  * The HTTP transport is injectable for tests; the default uses the
  * platform `fetch`. The production fingerprint-matched transport
@@ -27,6 +31,7 @@
 import dns from "node:dns";
 // @ts-check
 import { Component, fail } from "@noflo/assembly";
+import { geminiRequest } from "../../lib/gemini.js";
 import { canonicalizeUrl, fnv1a64 } from "../NormalizeUrl.js";
 import { refusedAddress } from "./GuardUrl.js";
 
@@ -41,6 +46,14 @@ import { refusedAddress } from "./GuardUrl.js";
 
 /**
  * @typedef {(url: string, options: { headers: Record<string, string> }) => Promise<HttpResponse>} HttpTransport
+ */
+
+/**
+ * @typedef {import("../../lib/gemini.js").GeminiResponse} GeminiResponse
+ */
+
+/**
+ * @typedef {(url: string) => Promise<GeminiResponse>} GeminiTransport
  */
 
 /** The BonBon + OPML negotiation header (docs/reader.md §3.3). */
@@ -73,19 +86,33 @@ function findAlternateMarkdown(html) {
  * @param {URL} parsed
  * @returns {Promise<void>} rejects with an Error when refused
  */
-async function guardAddress(parsed) {
-  const records = await dns.promises.lookup(parsed.hostname, {
-    all: true,
-    verbatim: true,
-  });
+async function guardAddress(
+  parsed,
+  /** @type {(hostname: string) => Promise<string[]>} */ lookup,
+) {
+  const records = await lookup(parsed.hostname);
   for (const record of records) {
-    const refused = refusedAddress(record.address);
+    const refused = refusedAddress(record);
     if (refused !== null) {
       throw new Error(
-        `url-unsafe: ${parsed.hostname} resolves to ${record.address} (${refused})`,
+        `url-unsafe: ${parsed.hostname} resolves to ${record} (${refused})`,
       );
     }
   }
+}
+
+/**
+ * The production-bound DNS resolver.
+ *
+ * @param {string} hostname
+ * @returns {Promise<string[]>}
+ */
+async function defaultLookup(hostname) {
+  const records = await dns.promises.lookup(hostname, {
+    all: true,
+    verbatim: true,
+  });
+  return records.map((record) => record.address);
 }
 
 /**
@@ -94,16 +121,17 @@ async function guardAddress(parsed) {
  *
  * @param {string} url
  * @param {Record<string, string>} headers
+ * @param {(hostname: string) => Promise<string[]>} lookup
  * @returns {Promise<HttpResponse>}
  */
-async function followRedirects(url, headers) {
+async function followRedirects(url, headers, lookup) {
   let current = url;
   for (let hop = 0; hop <= REDIRECT_LIMIT; hop++) {
     const parsed = new URL(current);
     if (!["http:", "https:", "gemini:"].includes(parsed.protocol)) {
       throw new Error(`url-unsafe: scheme ${parsed.protocol} refused`);
     }
-    await guardAddress(parsed);
+    await guardAddress(parsed, lookup);
     const response = await fetch(current, {
       headers,
       redirect: "manual",
@@ -138,27 +166,24 @@ async function followRedirects(url, headers) {
 }
 
 /**
- * The production-bound default transport.
- *
- * @type {HttpTransport}
- */
-async function defaultTransport(url, options) {
-  return followRedirects(url, options.headers);
-}
-
-/**
- * @param {{ transport?: HttpTransport }} [env]
+ * @param {{ transport?: HttpTransport, geminiTransport?: GeminiTransport, lookup?: (hostname: string) => Promise<string[]> }} [env]
  * @returns {Component}
  */
 export function createComponent(env = {}) {
+  /** @type {(hostname: string) => Promise<string[]>} */
+  const lookup = env.lookup ?? defaultLookup;
   /** @type {HttpTransport} */
-  const transport = env.transport ?? defaultTransport;
+  const transport =
+    env.transport ??
+    ((url, options) => followRedirects(url, options.headers, lookup));
+  /** @type {GeminiTransport} */
+  const geminiTransport = env.geminiTransport ?? geminiRequest;
 
   class HttpFetch extends Component {
     constructor() {
       super({
         description:
-          "Conditional Stage 1 fetch with BonBon negotiation and SSRF-guarded redirects (reader.md §9.3, content-sync §3.2)",
+          "Conditional Stage 1 fetch with BonBon negotiation, SSRF-guarded redirects, and the Gemini leg (reader.md §9.3, content-sync §3.2)",
         icon: "cloud-download",
         inPorts: {
           in: {
@@ -185,6 +210,10 @@ export function createComponent(env = {}) {
      */
     async relay(msg, output) {
       const pooled = /** @type {Record<string, string> | null} */ (msg.pooled);
+      if (typeof msg.url === "string" && msg.url.startsWith("gemini:")) {
+        await this.#gemini(msg, output, geminiTransport);
+        return;
+      }
       /** @type {Record<string, string>} */
       const headers = { Accept: ACCEPT };
       if (pooled?.etag) {
@@ -258,11 +287,162 @@ export function createComponent(env = {}) {
     }
 
     /**
+     * The Gemini leg (reader.md §9.3 Stage 1): TLS to port 1965 with
+     * the full-URL request line, bounded redirect hops re-guarded per
+     * hop, and status-class mapping. The protocol has no conditional
+     * fetch, so every request transfers the body and PoolRegister's
+     * digest comparison decides the revision. 2x text/gemini emits the
+     * raw Gemtext as body_kind "gemtext" for HtmlToMarkdown; other text
+     * types store verbatim as Markdown; non-text media fail.
+     *
+     * @param {import("@noflo/assembly").AssemblyMessage} msg
+     * @param {{ sendDone(map?: Record<string, unknown>): void }} output
+     * @param {GeminiTransport} geminiTransport
+     * @returns {Promise<void>}
+     */
+    async #gemini(msg, output, geminiTransport) {
+      let current = /** @type {string} */ (msg.url);
+      for (let hop = 0; hop <= REDIRECT_LIMIT; hop++) {
+        /** @type {URL} */
+        let parsed;
+        try {
+          parsed = new URL(current);
+        } catch {
+          fail(msg, new Error("fetch-failed: invalid gemini URL"));
+          output.sendDone(msg);
+          return;
+        }
+        if (parsed.protocol !== "gemini:") {
+          fail(msg, new Error(`url-unsafe: scheme ${parsed.protocol} refused`));
+          output.sendDone(msg);
+          return;
+        }
+        try {
+          await guardAddress(parsed, lookup);
+        } catch (err) {
+          fail(msg, /** @type {Error} */ (err));
+          output.sendDone(msg);
+          return;
+        }
+        /** @type {GeminiResponse} */
+        let response;
+        try {
+          response = await geminiTransport(current);
+        } catch (err) {
+          fail(
+            msg,
+            new Error(
+              `fetch-failed: ${err instanceof Error ? err.message : String(err)}`,
+            ),
+          );
+          output.sendDone(msg);
+          return;
+        }
+        const { status, meta } = response;
+        if (status >= 30 && status < 40) {
+          if (hop >= REDIRECT_LIMIT) {
+            fail(
+              msg,
+              new Error(
+                `fetch-failed: redirect chain exceeded ${REDIRECT_LIMIT} hops`,
+              ),
+            );
+            output.sendDone(msg);
+            return;
+          }
+          /** @type {URL} */
+          let target;
+          try {
+            target = new URL(meta.trim(), current);
+          } catch {
+            fail(
+              msg,
+              new Error(
+                `fetch-failed: invalid gemini redirect target ${meta.trim()}`,
+              ),
+            );
+            output.sendDone(msg);
+            return;
+          }
+          if (target.protocol !== "gemini:") {
+            fail(
+              msg,
+              new Error(
+                `url-unsafe: gemini redirect to ${target.protocol} refused`,
+              ),
+            );
+            output.sendDone(msg);
+            return;
+          }
+          current = target.toString();
+          continue;
+        }
+        if (status >= 10 && status < 20) {
+          fail(
+            msg,
+            new Error(
+              `fetch-failed: gemini input required${meta ? `: ${meta}` : ""}`,
+            ),
+          );
+          output.sendDone(msg);
+          return;
+        }
+        if (status >= 60 && status < 70) {
+          fail(
+            msg,
+            new Error("fetch-failed: gemini client certificate required"),
+          );
+          output.sendDone(msg);
+          return;
+        }
+        if (status < 20 || status >= 40) {
+          fail(
+            msg,
+            new Error(
+              `fetch-failed: gemini ${status}${meta ? ` ${meta}` : ""}`,
+            ),
+          );
+          output.sendDone(msg);
+          return;
+        }
+        // 2x success: the META carries the mime type, text/gemini default
+        const mime =
+          (meta.split(";")[0] ?? "").trim().toLowerCase() || "text/gemini";
+        msg.status = 200;
+        msg.content_type = meta;
+        if (mime === "text/gemini") {
+          msg.body = response.body;
+          msg.body_kind = "gemtext";
+        } else if (mime.startsWith("text/")) {
+          msg.body = response.body;
+          msg.body_kind = "markdown";
+        } else {
+          fail(
+            msg,
+            new Error(`fetch-failed: unsupported gemini media ${meta}`),
+          );
+          output.sendDone(msg);
+          return;
+        }
+        this.#canonicalizeRedirect(msg, { finalUrl: current });
+        output.sendDone(msg);
+        return;
+      }
+      fail(
+        msg,
+        new Error(
+          `fetch-failed: redirect chain exceeded ${REDIRECT_LIMIT} hops`,
+        ),
+      );
+      output.sendDone(msg);
+    }
+
+    /**
      * The final URL of a resolved redirect chain is canonical
      * (content-sync §3.2): re-normalize and re-hash when it differs.
      *
      * @param {import("@noflo/assembly").AssemblyMessage} msg
-     * @param {HttpResponse} response
+     * @param {{ finalUrl?: string }} response
      * @returns {void}
      */
     #canonicalizeRedirect(msg, response) {

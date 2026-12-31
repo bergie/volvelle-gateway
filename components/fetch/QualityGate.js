@@ -146,8 +146,9 @@ export function getComponent() {
         output.sendDone(msg);
         return;
       }
-      // The lossless Markdown path skips the HTML checks (§3.3)
-      if (msg.body_kind === "markdown") {
+      // The lossless Markdown and Gemtext paths skip the HTML checks
+      // (§3.3, §9.3)
+      if (msg.body_kind === "markdown" || msg.body_kind === "gemtext") {
         msg.gate = "pass";
         output.sendDone(msg);
         return;

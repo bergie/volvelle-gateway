@@ -7,9 +7,11 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
 import { createComponent as createCompletion } from "../components/fetch/Completion.js";
+import { getComponent as createHtmlToMarkdown } from "../components/fetch/HtmlToMarkdown.js";
 import { createComponent as createHttpFetch } from "../components/fetch/HttpFetch.js";
 import { createComponent as createGate } from "../components/fetch/QualityGate.js";
 import { createComponent as createPoolRegister } from "../components/store/PoolRegister.js";
+import { parseGeminiHeader } from "../lib/gemini.js";
 import { parseNdbBytes } from "../lib/ndb.js";
 import { MemoryFs } from "./helpers.js";
 
@@ -370,6 +372,154 @@ describe("store/PoolRegister", () => {
     assert.equal(msg.errors.length, 1);
     assert.match(msg.errors[0].message, /pool meta corrupt/);
     assert.equal(msg.stored, undefined);
+  });
+});
+
+describe("fetch/HttpFetch gemini leg", () => {
+  const GEMTEXT =
+    "# Capsule\n\nA log line.\n\n=>gemini://example.org/next Next";
+
+  /**
+   * A gemini transport stub serving one queued response per request.
+   *
+   * @param {{ status: number, meta: string, body?: string }[]} queue
+   * @returns {{ calls: string[], lookup: (hostname: string) => Promise<string[]>, geminiTransport: (url: string) => Promise<{ status: number, meta: string, body: string }> }}
+   */
+  function geminiQueue(queue) {
+    /** @type {string[]} */
+    const calls = [];
+    return {
+      calls,
+      /** @type {(hostname: string) => Promise<string[]>} */
+      lookup: async () => ["93.184.216.34"],
+      async geminiTransport(url) {
+        calls.push(url);
+        const next = queue.shift();
+        if (!next) throw new Error("stub queue exhausted");
+        return { body: "", ...next };
+      },
+    };
+  }
+
+  it("fetches a gemini capsule and emits the Gemtext body", async () => {
+    const { calls, geminiTransport, lookup } = geminiQueue([
+      { status: 20, meta: "text/gemini", body: GEMTEXT },
+    ]);
+    const fetcher = createHttpFetch({ geminiTransport, lookup });
+    const msg = await relay(fetcher, {
+      errors: [],
+      url: "gemini://example.org/log/",
+    });
+    assert.equal(calls[0], "gemini://example.org/log/");
+    assert.equal(msg.status, 200);
+    assert.equal(msg.body_kind, "gemtext");
+    assert.equal(msg.body, GEMTEXT);
+  });
+
+  it("follows bounded gemini redirect hops and re-canonicalizes", async () => {
+    const { calls, geminiTransport, lookup } = geminiQueue([
+      { status: 31, meta: "gemini://example.org/log/index.gmi" },
+      { status: 20, meta: "text/gemini", body: GEMTEXT },
+    ]);
+    const fetcher = createHttpFetch({ geminiTransport, lookup });
+    const msg = await relay(fetcher, {
+      errors: [],
+      url: "gemini://example.org/log",
+    });
+    assert.deepEqual(calls, [
+      "gemini://example.org/log",
+      "gemini://example.org/log/index.gmi",
+    ]);
+    assert.equal(msg.url, "gemini://example.org/log/index.gmi");
+    assert.equal(msg.body_kind, "gemtext");
+  });
+
+  it("fails on a gemini redirect that leaves the scheme", async () => {
+    const { geminiTransport, lookup } = geminiQueue([
+      { status: 31, meta: "https://example.org/escape" },
+    ]);
+    const fetcher = createHttpFetch({ geminiTransport, lookup });
+    const msg = await relay(fetcher, {
+      errors: [],
+      url: "gemini://example.org/log",
+    });
+    assert.equal(msg.errors.length, 1);
+    assert.match(msg.errors[0].message, /url-unsafe: gemini redirect/);
+  });
+
+  it("fails on gemini input, permanent failure, and binary media", async () => {
+    /** @type {Array<[{ status: number, meta: string, body?: string }[], RegExp]>} */
+    const cases = [
+      [[{ status: 10, meta: "name?" }], /gemini input required/],
+      [[{ status: 51, meta: "not found" }], /gemini 51 not found/],
+      [
+        [{ status: 20, meta: "image/png", body: "x" }],
+        /unsupported gemini media image\/png/,
+      ],
+    ];
+    for (const [queue, pattern] of cases) {
+      const { geminiTransport, lookup } = geminiQueue(queue);
+      const fetcher = createHttpFetch({ geminiTransport, lookup });
+      const msg = await relay(fetcher, {
+        errors: [],
+        url: "gemini://example.org/item",
+      });
+      assert.equal(msg.errors.length, 1);
+      assert.match(msg.errors[0].message, pattern);
+    }
+  });
+
+  it("gates gemtext like markdown and converts through the gemtext leg", async () => {
+    const fetcher = createHttpFetch({
+      geminiTransport: async () => ({
+        status: 20,
+        meta: "text/gemini",
+        body: GEMTEXT,
+      }),
+      lookup: async () => ["93.184.216.34"],
+    });
+    const fetched = await relay(fetcher, {
+      errors: [],
+      url: "gemini://example.org/log/",
+    });
+    const gate = await relay(createGate(), fetched);
+    assert.equal(gate.gate, "pass");
+    const converted = await relay(createHtmlToMarkdown(), gate);
+    assert.equal(converted.body_kind, "markdown");
+    assert.match(converted.body, /# Capsule/);
+    assert.match(converted.body, /\[Next\]\(gemini:\/\/example.org\/next\)/);
+  });
+
+  it("gate-fails a gemtext body that converts to nothing", async () => {
+    const fetcher = createHttpFetch({
+      geminiTransport: async () => ({
+        status: 20,
+        meta: "text/gemini",
+        body: "   ",
+      }),
+      lookup: async () => ["93.184.216.34"],
+    });
+    const fetched = await relay(fetcher, {
+      errors: [],
+      url: "gemini://example.org/empty",
+    });
+    const gate = await relay(createGate(), fetched);
+    const converted = await relay(createHtmlToMarkdown(), gate);
+    assert.equal(converted.gate, "failed");
+    assert.equal(converted.gate_reason, "empty-content");
+  });
+
+  it("parses gemini response headers", async () => {
+    assert.deepEqual(parseGeminiHeader("20 text/gemini\r\n"), {
+      status: 20,
+      meta: "text/gemini",
+    });
+    assert.deepEqual(parseGeminiHeader("51\r\n"), { status: 51, meta: "" });
+    assert.deepEqual(parseGeminiHeader("31 https://example.org\n"), {
+      status: 31,
+      meta: "https://example.org",
+    });
+    assert.equal(parseGeminiHeader("not a header\r\n"), null);
   });
 });
 
