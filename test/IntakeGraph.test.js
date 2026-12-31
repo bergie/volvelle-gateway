@@ -78,7 +78,8 @@ async function makeLoader(fs, addresses, transport, bookTransport = undefined) {
     getComponent: () => createCompletion({ fs }),
   });
   loader.registerComponent("volvelle-gateway", "HttpFetch", {
-    getComponent: () => createHttpFetch({ transport }),
+    getComponent: () =>
+      createHttpFetch({ transport, fs, lookup: async () => addresses }),
   });
   loader.registerComponent("fetch", "RouteKind", {
     getComponent: () => createRouteKind(),

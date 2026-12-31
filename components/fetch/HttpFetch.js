@@ -21,6 +21,12 @@
  *   bounded and re-guarded redirect hops, 2x text/gemini emitted as
  *   body_kind "gemtext" for conversion. The protocol has no conditional
  *   fetch; strict TLS (TOFU trust storage is a later decision).
+ * - BonBon site outlines (§3.3): a `text/x-opml` response caches as the
+ *   host's site outline instead of pooling; a successful page fetch
+ *   opportunistically discovers `/.well-known/toc.opml` (includes
+ *   resolved at depth 4) and `/.well-known/bonbon.json` once per host.
+ *   Both need the filesystem port; without one the outline branch and
+ *   discovery stay off.
  *
  * The HTTP transport is injectable for tests; the default uses the
  * platform `fetch`. The production fingerprint-matched transport
@@ -32,6 +38,11 @@ import dns from "node:dns";
 // @ts-check
 import { Component, fail } from "@noflo/assembly";
 import { geminiRequest } from "../../lib/gemini.js";
+import {
+  cacheSiteOutline,
+  discoverWellKnown,
+  outlinePath,
+} from "../../lib/toc.js";
 import { canonicalizeUrl, fnv1a64 } from "../NormalizeUrl.js";
 import { refusedAddress } from "./GuardUrl.js";
 
@@ -166,7 +177,7 @@ async function followRedirects(url, headers, lookup) {
 }
 
 /**
- * @param {{ transport?: HttpTransport, geminiTransport?: GeminiTransport, lookup?: (hostname: string) => Promise<string[]> }} [env]
+ * @param {{ transport?: HttpTransport, geminiTransport?: GeminiTransport, lookup?: (hostname: string) => Promise<string[]>, fs?: import("../../lib/fs-port.js").FsPort }} [env]
  * @returns {Component}
  */
 export function createComponent(env = {}) {
@@ -178,6 +189,21 @@ export function createComponent(env = {}) {
     ((url, options) => followRedirects(url, options.headers, lookup));
   /** @type {GeminiTransport} */
   const geminiTransport = env.geminiTransport ?? geminiRequest;
+  /** @type {import("../../lib/fs-port.js").FsPort | null} */
+  const fs = env.fs ?? null;
+  // The discovery transport wraps the fetch transport with the SSRF
+  // address guard: well-known and include fetches never touch private
+  // ranges, and lib/toc.js stays guard-free.
+  const discoveryTransport = /** @type {HttpTransport} */ (
+    async (url, options) => {
+      const parsed = new URL(url);
+      if (!["http:", "https:"].includes(parsed.protocol)) {
+        throw new Error(`url-unsafe: scheme ${parsed.protocol} refused`);
+      }
+      await guardAddress(parsed, lookup);
+      return transport(url, options ?? { headers: {} });
+    }
+  );
 
   class HttpFetch extends Component {
     constructor() {
@@ -251,9 +277,28 @@ export function createComponent(env = {}) {
         response.headers["content-type"] ?? ""
       ).toLowerCase();
       msg.content_type = contentType;
+      // §3.3: a text/x-opml response is the site outline — cache it
+      // under the host's toc path instead of pooling it as an article
+      if (
+        fs !== null &&
+        response.status >= 200 &&
+        response.status < 300 &&
+        (contentType.includes("x-opml") || contentType.includes("text/opml"))
+      ) {
+        const parsedUrl = new URL(/** @type {string} */ (msg.url));
+        const hostHash = fnv1a64(parsedUrl.host);
+        cacheSiteOutline(fs, hostHash, response.body);
+        msg.body = response.body;
+        msg.body_kind = "opml";
+        msg.stored_path = outlinePath(hostHash);
+        this.#canonicalizeRedirect(msg, response);
+        output.sendDone(msg);
+        return;
+      }
       if (contentType.startsWith("text/markdown")) {
         msg.body = response.body;
         msg.body_kind = "markdown";
+        this.#maybeDiscover(msg, response);
         this.#canonicalizeRedirect(msg, response);
         output.sendDone(msg);
         return;
@@ -271,6 +316,7 @@ export function createComponent(env = {}) {
               msg.body = md.body;
               msg.body_kind = "markdown";
               msg.fetched_url = mdUrl;
+              this.#maybeDiscover(msg, response);
               this.#canonicalizeRedirect(msg, response);
               output.sendDone(msg);
               return;
@@ -282,8 +328,40 @@ export function createComponent(env = {}) {
       }
       msg.body = response.body;
       msg.body_kind = contentType.includes("html") ? "html" : "other";
+      this.#maybeDiscover(msg, response);
       this.#canonicalizeRedirect(msg, response);
       output.sendDone(msg);
+    }
+
+    /**
+     * First-contact well-known discovery (reader.md §3.3): after a
+     * fresh 200 page fetch, opportunistically fetch and cache the
+     * host's /.well-known/toc.opml and /.well-known/bonbon.json when
+     * they are not cached (or missed) yet. Fire-and-forget: discovery
+     * never fails or delays the page fetch, and it needs the
+     * filesystem port (absent in minimal unit builds).
+     *
+     * @param {import("@noflo/assembly").AssemblyMessage} msg
+     * @param {HttpResponse} response
+     * @returns {void}
+     */
+    #maybeDiscover(msg, response) {
+      if (fs === null || response.status !== 200) return;
+      const url = typeof msg.url === "string" ? msg.url : "";
+      /** @type {URL} */
+      let parsed;
+      try {
+        parsed = new URL(url);
+      } catch {
+        return;
+      }
+      if (!["http:", "https:"].includes(parsed.protocol)) return;
+      discoverWellKnown(
+        fs,
+        discoveryTransport,
+        url,
+        fnv1a64(parsed.host),
+      ).catch(() => {});
     }
 
     /**

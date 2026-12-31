@@ -146,9 +146,13 @@ export function getComponent() {
         output.sendDone(msg);
         return;
       }
-      // The lossless Markdown and Gemtext paths skip the HTML checks
-      // (§3.3, §9.3)
-      if (msg.body_kind === "markdown" || msg.body_kind === "gemtext") {
+      // The lossless Markdown, Gemtext, and site-outline paths skip the
+      // HTML checks (§3.3, §9.3)
+      if (
+        msg.body_kind === "markdown" ||
+        msg.body_kind === "gemtext" ||
+        msg.body_kind === "opml"
+      ) {
         msg.gate = "pass";
         output.sendDone(msg);
         return;

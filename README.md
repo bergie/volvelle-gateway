@@ -162,7 +162,9 @@ The wallabag line reads no work list. You configure its accounts in `gateway.con
     ├── web/<url_hash>/        # pool objects: meta.ndb + body.md
     ├── var/
     │   └── cache/
-    │       └── url.tsv        # the URL ledger (reader.md §4)
+    │       ├── url.tsv        # the URL ledger (reader.md §4)
+    │       ├── toc/<hash>.opml  # BonBon site outlines (§3.3)
+    │       └── site/<hash>.json # BonBon site descriptors (§3.3)
     ├── books/<slug>.epub      # the book library (Class A)
     ├── doc/<url_hash>/        # pre-extracted book chapters: index.md + chNN.md
     ├── opds/<url_hash>/       # rendered catalog pages: page.md
@@ -190,6 +192,7 @@ The URL ledger carries one row per known link: `<url_hash>⇥<prio>⇥<target_or
 - The wallabag sync stores the content that the wallabag instance holds. It does not run the wallabag fetcher or the quality gate on that path. The sync deduplicates on the entry id and the content bytes, so a refetch that fills in content re-stores the entry.
 - A GitHub `blob` URL stores the GitHub page with the article. Use the `raw.githubusercontent.com` URL to store only the article.
 - Dead direct fetches (DNS/connection failure, HTTP 404/410) retry through the Wayback CDX API (reader.md §9.3 Stage 3). A snapshot miss closes the link as `TOMBSTONE`. The soft-404 redirect trigger is not detected yet.
+- A successful page fetch opportunistically discovers `/.well-known/toc.opml` and `/.well-known/bonbon.json` once per host (reader.md §3.3). Outline includes resolve at cache-fill time, bounded at depth 4 and 64 fetch attempts. A host without the files gets a miss marker and is asked only once. The `urlSearch` and `urlMirrorOf` fields stay cached for the reader; the gateway does not register prefixes yet.
 - The URL ledger is a prototype-grade whole-file rewrite per row. A production deployment can move it to an append-log with compaction.
 - The batch codec and the delivery path are prototype grade. Set real capability tokens before you operate a mesh.
 

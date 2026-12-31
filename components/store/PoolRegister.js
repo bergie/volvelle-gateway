@@ -55,10 +55,13 @@ export function createComponent(env = {}) {
      * @param {{ sendDone(map?: Record<string, unknown>): void }} output
      */
     relay(msg, output) {
-      // Defensive: only gated, modified fetches land in the pool
+      // Defensive: only gated, modified fetches land in the pool.
+      // Site outlines (body_kind opml, §3.3) cache under var/cache/toc
+      // instead and skip the pool entirely
       if (
         msg.not_modified ||
         msg.gate !== "pass" ||
+        msg.body_kind === "opml" ||
         typeof msg.body !== "string"
       ) {
         output.sendDone(msg);

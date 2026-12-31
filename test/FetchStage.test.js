@@ -11,6 +11,7 @@ import { getComponent as createHtmlToMarkdown } from "../components/fetch/HtmlTo
 import { createComponent as createHttpFetch } from "../components/fetch/HttpFetch.js";
 import { createComponent as createGate } from "../components/fetch/QualityGate.js";
 import { createComponent as createWayback } from "../components/fetch/WaybackFetch.js";
+import { fnv1a64 } from "../components/NormalizeUrl.js";
 import { createComponent as createPoolRegister } from "../components/store/PoolRegister.js";
 import { createComponent as createUrlMark } from "../components/store/UrlMark.js";
 import { parseGeminiHeader } from "../lib/gemini.js";
@@ -852,5 +853,102 @@ describe("store/UrlMark", () => {
       url_hash: "1a2b3c4d5e6f7a8b",
     });
     assert.equal(fs.read("var/cache/url.tsv"), null);
+  });
+});
+
+describe("fetch/HttpFetch BonBon outlines", () => {
+  it("caches a text/x-opml response as the site outline", async () => {
+    const fs = new MemoryFs();
+    const hash = fnv1a64("example.org");
+    const fetcher = createHttpFetch({
+      /** @type {(url: string, options: { headers: Record<string, string> }) => Promise<{ status: number, headers: Record<string, string>, body: string }>} */
+      transport: async () => ({
+        status: 200,
+        headers: { "content-type": "text/x-opml" },
+        body: '<opml><body><outline text="Home"/></body></opml>',
+      }),
+      fs,
+      lookup: async () => ["93.184.216.34"],
+    });
+    const msg = await relay(fetcher, {
+      errors: [],
+      url: "https://example.org/toc.opml",
+      url_hash: "1a2b3c4d5e6f7a8b",
+      kind: "article",
+    });
+    assert.equal(msg.body_kind, "opml");
+    assert.equal(msg.stored_path, `toc/${hash}.opml`);
+    assert.ok(fs.read(`var/cache/toc/${hash}.opml`));
+    // the outline skips the pool and completes DONE against its cache path
+    const gated = await relay(createGate(), msg);
+    assert.equal(gated.gate, "pass");
+    const registered = await relay(createPoolRegister({ fs }), gated);
+    assert.equal(registered.stored, undefined);
+    const { record } = await relay(createCompletion({ fs }), registered);
+    assert.equal(record.state, "DONE");
+    const ledger = new TextDecoder().decode(
+      /** @type {Uint8Array} */ (fs.read("var/cache/url.tsv")),
+    );
+    assert.match(
+      ledger,
+      new RegExp(`1a2b3c4d5e6f7a8b\\t4\\ttoc/${hash}\\.opml`),
+    );
+  });
+
+  it("discovers well-known files on first contact with a host", async () => {
+    const fs = new MemoryFs();
+    const hash = fnv1a64("example.org");
+    /** @type {string[]} */
+    const fetched = [];
+    const fetcher = createHttpFetch({
+      /** @type {(url: string, options: { headers: Record<string, string> }) => Promise<{ status: number, headers: Record<string, string>, body: string }>} */
+      transport: async (url) => {
+        fetched.push(url);
+        if (url.endsWith("/.well-known/toc.opml")) {
+          return {
+            status: 200,
+            headers: {},
+            body: "<opml><body><outline text='T'/></body></opml>",
+          };
+        }
+        if (url.endsWith("/.well-known/bonbon.json")) {
+          return { status: 200, headers: {}, body: "{}" };
+        }
+        return {
+          status: 200,
+          headers: { "content-type": "text/html" },
+          body: "<html><body><p>page</p></body></html>",
+        };
+      },
+      fs,
+      lookup: async () => ["93.184.216.34"],
+    });
+    await relay(fetcher, {
+      errors: [],
+      url: "https://example.org/page",
+      url_hash: "1a2b3c4d5e6f7a8b",
+      kind: "article",
+    });
+    // discovery is fire-and-forget: let the microtasks settle
+    for (let tick = 0; tick < 5; tick++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.ok(fs.read(`var/cache/toc/${hash}.opml`));
+    assert.ok(fs.read(`var/cache/site/${hash}.json`));
+    // second contact does not rediscover
+    fetched.length = 0;
+    await relay(fetcher, {
+      errors: [],
+      url: "https://example.org/page2",
+      url_hash: "2b3c4d5e6f7a8b9c",
+      kind: "article",
+    });
+    for (let tick = 0; tick < 5; tick++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.deepEqual(
+      fetched.filter((url) => url.includes(".well-known")),
+      [],
+    );
   });
 });

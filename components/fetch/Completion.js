@@ -139,12 +139,13 @@ export class Completion extends Component {
     // NEEDS_BROWSER leaves the intake's PENDING row standing
     if (urlHash !== "") {
       if (record.state === "DONE" || record.state === "REVERIFY") {
-        writeLedgerRow(
-          this.fs,
-          urlHash,
-          LEDGER_POOLS.ARTICLE,
-          pooledTarget(kind, urlHash),
-        );
+        // An outline fetch (§3.3) carries its cached path; everything
+        // else points at the pooled object
+        const ledgerTarget =
+          typeof msg.stored_path === "string" && msg.stored_path !== ""
+            ? msg.stored_path
+            : pooledTarget(kind, urlHash);
+        writeLedgerRow(this.fs, urlHash, LEDGER_POOLS.ARTICLE, ledgerTarget);
       } else if (record.state === "TOMBSTONE") {
         writeLedgerRow(
           this.fs,

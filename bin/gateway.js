@@ -149,6 +149,9 @@ loader.registerComponent("volvelle-gateway", "UrlMark", {
 loader.registerComponent("volvelle-gateway", "Completion", {
   getComponent: () => createCompletion({ fs }),
 });
+loader.registerComponent("volvelle-gateway", "HttpFetch", {
+  getComponent: () => createHttpFetch({ fs }),
+});
 loader.registerComponent("volvelle-gateway", "PoolLookup", {
   getComponent: () => createPoolLookup({ fs }),
 });
