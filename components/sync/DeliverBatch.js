@@ -27,6 +27,9 @@ export const BULK_THRESHOLD_BYTES = 64 * 1024;
 /** content-sync TTL in seconds (content-sync §5: 30 days). */
 export const CONTENT_SYNC_TTL_S = 30 * 24 * 3600;
 
+/** The event envelope TTL cap (content-sync §5: expires_at capped at 7 days). */
+export const EVENT_TTL_CAP_S = 7 * 24 * 3600;
+
 /**
  * @param {{
  *   spoolRoot?: string,
@@ -156,17 +159,43 @@ export function createComponent(env = {}) {
         ? String(input.getData("rev")) || revLatch
         : revLatch;
       // The batch is self-describing: the first slot block header
-      // carries name= and rev=. Latches are the fallback. The /m flag
-      // anchors the header line, not the whole payload.
+      // carries name= and rev= (plus severity= on event slots). Latches
+      // are the fallback. The /m flag anchors the header line, not the
+      // whole payload.
       const header =
-        /^#! slot \d+ name=(\S+) rev=(\d+) sha256=[0-9a-f]{64}$/m.exec(payload);
+        /^#! slot \d+ name=(\S+) rev=(\d+)(?: severity=(\S+))? sha256=[0-9a-f]{64}$/m.exec(
+          payload,
+        );
       const batchSlot = header?.[1] || slot;
       const batchRev = header?.[2] || rev;
+      const severity = header?.[3] ?? "";
       const bytes = new TextEncoder().encode(payload);
-      // Grade ladder (content-sync §5): batches ride G; the payload
-      // crosses the bulk threshold with custody, so a failed transfer
-      // restarts at the envelope level instead of burning the link
-      const grade = bytes.length > BULK_THRESHOLD_BYTES ? "W" : "G";
+      // Grade ladder (content-sync §5): hazard events ride flash (0)
+      // on orange/red severity and priority (A) otherwise; ordinary
+      // batches ride G, crossing the bulk threshold with custody
+      const isEvents = batchSlot.startsWith("events-");
+      const grade = isEvents
+        ? severity === "red" || severity === "orange"
+          ? "0"
+          : "A"
+        : bytes.length > BULK_THRESHOLD_BYTES
+          ? "W"
+          : "G";
+      // Event envelopes expire with their records (§5: ttl matches
+      // expires_at, capped at 7 days); other batches ride 30 days
+      let ttl = CONTENT_SYNC_TTL_S;
+      if (isEvents) {
+        const expires = [
+          ...payload.matchAll(/^#! event \d+ id=\S+ expires_at=(\d+)/gm),
+        ].map((match) => Number(match[1]));
+        ttl =
+          expires.length > 0
+            ? Math.min(
+                EVENT_TTL_CAP_S,
+                Math.max(3600, Math.max(...expires) - now()),
+              )
+            : EVENT_TTL_CAP_S;
+      }
       const envelope = new Envelope(
         {
           v: "1",
@@ -175,7 +204,7 @@ export function createComponent(env = {}) {
           src,
           dst: effectiveDst,
           created: String(now()),
-          ttl: String(CONTENT_SYNC_TTL_S),
+          ttl: String(ttl),
           ...(grade === "W" ? { flags: "custody" } : {}),
           cmd: "content-sync",
           args: `slot=${batchSlot} rev=${batchRev}`,

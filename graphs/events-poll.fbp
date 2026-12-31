@@ -1,0 +1,17 @@
+# Events poller line (volvelle-gateway prototype)
+#
+# Drains notes/events.opml (docs/reader.md §9.5, §3.2) and polls each
+# hazard/meteo source into the replace-class events-<slug> slots; the
+# highest severity rides the slot header for the delivery grade ladder
+# (profiles/content-sync.md §4.1 event blocks, §5 grades). The events
+# ReadOpml registration binds `notes/events.opml` — it is a distinct
+# component name from the feed subscription reader.
+#
+# FBP DSL per docs/file_formats.md §4.4. The reader and poller are
+# injectable for tests.
+
+INPORT=Opml.POLL:POLL
+OUTPORT=PollEvents.OUT:OUT
+
+Opml(events/ReadOpml) OUT -> IN PollEvents(fetch/PollEvents)
+Opml ERROR -> IN Drop(core/Drop)

@@ -498,6 +498,32 @@ const scanShares = async () => {
 };
 await scanShares();
 
+// The events line: hazard/meteo sources (reader.md §9.5). The events
+// ReadOpml registration binds notes/events.opml — a distinct component
+// name from the feed subscription reader, so both lists coexist.
+const eventsGraph = await loadGraphFile(
+  join(moduleDir, "graphs/events-poll.fbp"),
+);
+loader.registerComponent("events", "ReadOpml", {
+  getComponent: () => createOpml({ fs, path: "notes/events.opml" }),
+});
+const events = await bootGraph(eventsGraph, "poll", "out", (msg) => {
+  const failures = /** @type {Error[]} */ (msg.errors ?? []);
+  if (failures.length > 0) {
+    console.log(
+      `gateway: event source ${msg.slug} failed: ${failures[0].message}`,
+    );
+    return;
+  }
+  if (msg.poll === "unchanged") return;
+  console.log(
+    `gateway: events ${msg.slug} polled: ${msg.event_count} events, severity ${msg.severity}, rev ${msg.rev}`,
+  );
+  if (msg.slug) {
+    deliverSlot(`events-${msg.slug}`).catch(() => {});
+  }
+});
+
 const timer = setInterval(() => {
   intake.poll.post(new noflo.IP("data", null));
   scanShares().catch(() => {});
@@ -528,6 +554,12 @@ const wallabagTimer = setInterval(pollWallabag, wallabagIntervalMs);
 // poll once at startup so a fresh subscription list is served without
 // waiting a full interval
 feeds.poll.post(new noflo.IP("data", null));
+const eventsTimer = setInterval(() => {
+  events.poll.post(new noflo.IP("data", null));
+}, pollIntervalMs);
+// poll once at startup so a fresh events list is served without
+// waiting a full interval
+events.poll.post(new noflo.IP("data", null));
 const gcTimer = setInterval(() => {
   maintenance.poll.post(new noflo.IP("data", null));
 }, gcIntervalMs);
@@ -539,11 +571,13 @@ const shutdown = () => {
   clearInterval(timer);
   clearInterval(feedTimer);
   clearInterval(wallabagTimer);
+  clearInterval(eventsTimer);
   clearInterval(gcTimer);
   Promise.allSettled([
     intake.network.stop(),
     feeds.network.stop(),
     ...(wallabag ? [wallabag.network.stop()] : []),
+    events.network.stop(),
     maintenance.network.stop(),
   ]).finally(() => process.exit(0));
 };

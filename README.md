@@ -152,6 +152,8 @@ A job file must stay under 2048 bytes. The gateway deletes the job file when it 
 
 The wallabag line reads no work list. You configure its accounts in `gateway.conf`. See the section "Configure Wallabag sync".
 
+The events poller drains `notes/events.opml` the same way. Write one RSS outline per hazard or meteorological source. The poller reduces the items into ttl-class event records and delivers them as `event` blocks. GDACS alert levels map onto the grade ladder: red and orange ride the flash grade, green rides the priority grade (content-sync §5). An item without an alert level counts as green.
+
 ## Store layout
 
     <working-root>/
@@ -173,6 +175,7 @@ The wallabag line reads no work list. You configure its accounts in `gateway.con
     ├── img/<url_hash>.pbm     # dithered 1-bit rasters (Netpbm P4)
     ├── slots/feed-<slug>.ndb      # feed indexes (replace class)
     ├── slots/wallabag-<name>.ndb  # wallabag indexes (replace class)
+    ├── slots/events-<slug>.ndb    # hazard/meteo event indexes (replace class)
     ├── items/<slug>/<n>.ndb       # item records (append class)
     ├── state/
     │   ├── refs.tsv               # reference counts

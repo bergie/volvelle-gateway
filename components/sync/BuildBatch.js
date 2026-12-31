@@ -19,7 +19,11 @@
 import { Component } from "@noflo/assembly";
 
 import { serializeBatch } from "../../lib/batch.js";
-import { parseNdbBytes, parseNdbLines } from "../../lib/ndb.js";
+import {
+  parseNdbBytes,
+  parseNdbLines,
+  serializeNdbLines,
+} from "../../lib/ndb.js";
 import { NodeFs } from "../../lib/node-fs.js";
 
 /**
@@ -71,15 +75,20 @@ export function createComponent(env = {}) {
       if (!input.hasData("build")) return;
       input.getData("build");
       const slot = input.hasData("slot") ? input.getData("slot") : "";
-      // Index-slot families: feed-<slug> (reader.md §9.4) and
-      // wallabag-<name> (reader.md §9 proactive ingest)
+      // Index-slot families: feed-<slug> (reader.md §9.4),
+      // wallabag-<name> (reader.md §9 proactive ingest), and
+      // events-<slug> (reader.md §9.5, ttl-class event blocks)
       if (
         typeof slot !== "string" ||
-        !(slot.startsWith("feed-") || slot.startsWith("wallabag-")) ||
+        !(slot.startsWith("feed-") || slot.startsWith("wallabag-") || slot.startsWith("events-")) ||
         slot.includes("/")
       ) {
         output.sendDone({
-          error: [2, "sync/BuildBatch", "slot must be a feed-<slug> or wallabag-<name> name"],
+          error: [
+            2,
+            "sync/BuildBatch",
+            "slot must be a feed-, events-, or wallabag-<slug> name",
+          ],
         });
         return;
       }
@@ -110,14 +119,42 @@ export function createComponent(env = {}) {
       const blocks = [
         {
           kind: "slot",
-          args: { name: slot, rev: header.rev ?? "0" },
+          // The severity rides event slots for the grade ladder
+          // (content-sync §5: red/orange flash, green priority)
+          args: {
+            name: slot,
+            rev: header.rev ?? "0",
+            ...(header.severity ? { severity: header.severity } : {}),
+          },
           bytes: slotBytes,
         },
       ];
       /** @type {[string, string][]} */
       const refs = [];
       for (const row of records.value.slice(1)) {
-        if (!row.cursor || !row.guid_hash) continue;
+        // Feed rows are append-class items backed by item files; event
+        // rows are ttl-class event blocks serialized inline (content-sync
+        // §4.1) and carry no pool references
+        if (!row.cursor || !row.guid_hash) {
+          if (row.event_id) {
+            const rowText = serializeNdbLines([row], "sync/BuildBatch");
+            if (!rowText.ok) {
+              output.sendDone({
+                error: [5, "sync/BuildBatch", rowText.reason],
+              });
+              return;
+            }
+            blocks.push({
+              kind: "event",
+              args: {
+                id: row.event_id,
+                ...(row.expires_at ? { expires_at: row.expires_at } : {}),
+              },
+              bytes: new TextEncoder().encode(rowText.value),
+            });
+          }
+          continue;
+        }
         const itemBytes = fs.read(
           `items/${itemsDir}/${row.cursor.padStart(8, "0")}.ndb`,
         );
