@@ -83,6 +83,26 @@ A real deployment uses the `rrcp-provision` tool from the rrcp package. Use it t
 
 The delivery line grades the envelope `G`. A batch payload above 64 KiB rides grade `W` with the custody flag. The envelope TTL is 30 days.
 
+## Run a backup gateway
+
+A backup gateway is a gateway instance that runs while the primary gateway node is offline. The backup polls the feed subscriptions and drains the fetch spool. The working root has no `gateway.conf`, so the gateway fetches and stores. It does not deliver.
+
+1. Start the daemon over the working root, for example `npm start -- ~/Vault`.
+2. Wait for the first feed poll to finish. The first poll of all feeds takes a few minutes.
+3. Send SIGINT (Ctrl-C) to stop the daemon. The shutdown is graceful.
+
+### Recover an interrupted feed poll
+
+A crash can stop the poller between the dedup write and the slot write. The next poll then reports `0 new` for the feed and writes no items.
+
+1. Stop the daemon.
+2. Delete the state of the feed:
+
+        rm <working-root>/state/dedup/<slug>.ndb <working-root>/slots/feed-<slug>.ndb
+        rm -r <working-root>/items/<slug>
+
+3. Start the daemon again. The startup poll refetches the feed and lands all items.
+
 ## Give the gateway work
 
 The poller drains subscriptions from `notes/feeds.opml`. Write one RSS outline per feed:
@@ -135,6 +155,7 @@ The janitor deletes a pool object when no slot references it and no client pins 
 - The default HTTP transport uses the platform `fetch`. A production deployment can replace it with the curl-impersonate transport.
 - The gateway processes `kind: article`, `kind: book`, and `kind: catalog-search` jobs. A book download stores the EPUB file under `books/` and pre-extracts the chapters as Markdown under `doc/<url_hash>/`. A catalog search stores the rendered page under `opds/<url_hash>/`. An image download stores the dithered 1-bit Netpbm raster under `img/<url_hash>.pbm`. PNG images convert; JPEG and WebP fail with `unsupported-image` (no decoder yet).
 - Gemini URLs pass the security guard. The transport does not speak the Gemini protocol yet.
+- A GitHub `blob` URL stores the GitHub page with the article. Use the `raw.githubusercontent.com` URL to store only the article.
 - The batch codec and the delivery path are prototype grade. Set real capability tokens before you operate a mesh.
 
 ## Further reading
