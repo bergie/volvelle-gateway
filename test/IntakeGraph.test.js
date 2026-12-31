@@ -135,7 +135,7 @@ function waitData(socket, timeoutMs = 5000) {
  * @param {MemoryFs} fs
  * @param {string[]} addresses
  * @param {Parameters<typeof makeLoader>[2]} transport
- * @returns {Promise<{ network: any, poll: import("@noflo/noflo").internalSocket.InternalSocket, out: import("@noflo/noflo").internalSocket.InternalSocket }>}
+ * @returns {Promise<{ network: any, poll: import("@noflo/noflo").internalSocket.InternalSocket, inject: import("@noflo/noflo").internalSocket.InternalSocket, out: import("@noflo/noflo").internalSocket.InternalSocket }>}
  */
 /**
  * @param {MemoryFs} fs
@@ -198,8 +198,9 @@ async function startIntake(
   };
 
   const poll = attachExport(inExports, "in", "poll");
+  const inject = attachExport(inExports, "in", "inject");
   const out = attachExport(outExports, "out", "out");
-  return { network, poll, out };
+  return { network, poll, inject, out };
 }
 
 /**
@@ -522,5 +523,45 @@ describe("graphs/fetch-intake.fbp", () => {
     assert.ok(completion.ok);
     assert.equal(completion.value.body.state, "FAILED");
     assert.match(String(completion.value.body.reason), /url-unsafe/);
+  });
+});
+
+describe("graphs/fetch-intake.fbp INJECT", () => {
+  it("runs a gateway-proactive entry through the article leg without a completion", async () => {
+    const fs = new MemoryFs();
+    const { network, inject, out } = await startIntake(
+      fs,
+      ["93.184.216.34"],
+      async () => ({
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" },
+        body: "<html><body><h1>Captured</h1><p>Captured through the plugin.</p></body></html>",
+      }),
+    );
+    try {
+      const done = waitData(out);
+      inject.post(
+        new noflo.IP("data", {
+          errors: [],
+          url: "https://example.com/captured",
+          kind: "article",
+          origin_node: "gateway",
+        }),
+      );
+      const msg = await done;
+      assert.deepEqual(msg.errors, []);
+      assert.equal(msg.gate, "pass");
+      assert.equal(msg.revision, 1);
+      // The article landed in the pool
+      const hash = fnv1a64("https://example.com/captured");
+      assert.ok(fs.read(`web/${hash}/body.md`));
+      // Gateway-proactive (reader.md §9.2): no completion notification
+      // is published for origin_node "gateway", and no spool job was
+      // consumed either
+      assert.equal(fs.listFiles("spool/in/fetch").length, 0);
+      assert.equal(fs.listFiles("spool/out/fetch").length, 0);
+    } finally {
+      await network.stop();
+    }
   });
 });

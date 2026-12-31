@@ -13,6 +13,10 @@
 # local library (volvelle-gateway/*) and @noflo/core; the watch, pool,
 # and publish ports are fs-injectable and the transport is injectable
 # for tests.
+#
+# The INJECT export feeds gateway-proactive entries (wallabag sync,
+# reader.md §9) straight into the pipeline without a spool job: no
+# completion notification is published for origin_node "gateway" (§9.2).
 
 # Route `fetch` (spool/out/fetch/, reader.md §9.1); the job schema is
 # `reader/fetch` and is latched separately.
@@ -44,4 +48,5 @@ Publish ERROR -> IN Drop(core/Drop)
 Publish SENT -> IN Drop(core/Drop)
 
 INPORT=Watch.POLL:POLL
+INPORT=NormalizeUrl.IN:INJECT
 OUTPORT=Completion.OUT:OUT

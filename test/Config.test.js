@@ -119,3 +119,50 @@ describe("lib/config.js route table", () => {
     assert.equal(readConfig(fs, {}).deliverEnabled, false);
   });
 });
+
+describe("lib/config.js wallabag accounts", () => {
+  it("parses wallabag.<name> fields into complete accounts", () => {
+    const fs = new MemoryFs();
+    fs.write(
+      "gateway.conf",
+      encoder.encode(
+        "wallabag.main.url=https://wallabag.example.org\nwallabag.main.client_id=cid\nwallabag.main.client_secret=sec\nwallabag.main.username=reader\nwallabag.main.password=pass\n",
+      ),
+    );
+    const config = readConfig(fs, {});
+    assert.deepEqual(config.wallabag, [
+      {
+        name: "main",
+        url: "https://wallabag.example.org",
+        client_id: "cid",
+        client_secret: "sec",
+        username: "reader",
+        password: "pass",
+      },
+    ]);
+  });
+
+  it("overrides wallabag fields from the environment", () => {
+    const fs = new MemoryFs();
+    fs.write(
+      "gateway.conf",
+      encoder.encode(
+        "wallabag.main.url=https://wallabag.example.org\nwallabag.main.client_id=cid\nwallabag.main.client_secret=sec\nwallabag.main.username=reader\nwallabag.main.password=filepass\n",
+      ),
+    );
+    const config = readConfig(fs, { WALLABAG_MAIN_PASSWORD: "envpass" });
+    assert.equal(config.wallabag.length, 1);
+    assert.equal(config.wallabag[0].password, "envpass");
+  });
+
+  it("drops incomplete accounts", () => {
+    const fs = new MemoryFs();
+    fs.write(
+      "gateway.conf",
+      encoder.encode(
+        "wallabag.main.url=https://wallabag.example.org\nwallabag.main.client_id=cid\nwallabag.main.username=reader\n",
+      ),
+    );
+    assert.deepEqual(readConfig(fs, {}).wallabag, []);
+  });
+});

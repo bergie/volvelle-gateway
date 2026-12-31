@@ -1,0 +1,20 @@
+# Wallabag poller line (volvelle-gateway prototype)
+#
+# One-way sync of a wallabag account (docs/reader.md §9: gateway-side
+# proactive ingest). The poller authenticates with the OAuth2 password
+# grant, lists entries changed since the slot cursor, ingests
+# plugin-captured entry content directly (§8.2 HTML-to-Markdown, pool
+# store, no quality gate — the instance already captured the page with
+# a real browser session), and hands contentless entries to the
+# fetch-intake line through its INJECT export instead of fetching the
+# URL blind. Deferred entries carry origin_node "gateway", so
+# Completion never publishes a completion notification for them.
+#
+# FBP DSL per docs/file_formats.md §4.4. The poller's transport is
+# injectable for tests.
+
+INPORT=Poll.IN:POLL
+OUTPORT=Poll.OUT:OUT
+OUTPORT=Poll.DEFER:DEFER
+
+Poll(fetch/WallabagPoll)

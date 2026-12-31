@@ -29,7 +29,14 @@ export function countReferences(fs) {
   /** @type {Map<string, number>} */
   const counts = new Map();
   for (const name of fs.listFiles("slots")) {
-    if (!name.startsWith("feed-") || !name.endsWith(".ndb")) continue;
+    // Index slots naming article bodies: feed poller and wallabag
+    // sync alike (reader.md §9.5: refcounted GC on both ends)
+    if (
+      !name.endsWith(".ndb") ||
+      !(name.startsWith("feed-") || name.startsWith("wallabag-"))
+    ) {
+      continue;
+    }
     const bytes = fs.read(`slots/${name}`);
     if (bytes === null) continue;
     const parsed = parseNdbLines(
@@ -57,7 +64,7 @@ export function createComponent(env = {}) {
     constructor() {
       super({
         description:
-          "Rebuild state/refs.tsv from the feed-index slot rows (content-sync §3.4)",
+          "Rebuild state/refs.tsv from the index-slot rows (content-sync §3.4)",
         icon: "list-ol",
         inPorts: {
           in: {

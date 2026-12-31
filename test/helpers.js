@@ -55,7 +55,7 @@ export function monitor(instance) {
  * @param {number} [timeoutMs]
  * @returns {Promise<void>}
  */
-async function settle(instance, timeoutMs = 2000) {
+export async function settle(instance, timeoutMs = 2000) {
   /** @type {Promise<void>} */
   const tick = new Promise((resolve) => setImmediate(() => resolve()));
   await tick;

@@ -62,6 +62,13 @@ export class Completion extends Component {
       return;
     }
     const msg = input.getData("in");
+    // Gateway-proactive arrivals (reader.md §9.2, for example wallabag
+    // sync injections) resolve without a completion notification: no
+    // origin device awaits a status record for them
+    if (msg.origin_node === "gateway") {
+      output.sendDone({ out: msg });
+      return;
+    }
     /** @type {Record<string, string>} */
     const record = {
       schema: "reader/fetch-status",
