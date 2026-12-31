@@ -51,13 +51,16 @@ export function feedSlug(title, xmlUrl) {
 }
 
 /**
- * Extract RSS feed outlines from OPML text.
+ * Extract RSS feed outlines from OPML text. Per-feed retention rides
+ * the `volvelle:` namespace (reader.md §3.2): `volvelle:retention` is
+ * `read` (default) or `latest`, and `volvelle:keep` emits as a safe
+ * integer with `latest` — the rolling-window size PollFeed checks.
  *
  * @param {string} opml
- * @returns {{ feed: string, slug: string, title: string }[]}
+ * @returns {{ feed: string, slug: string, title: string, retention?: "read" | "latest", keep?: number }[]}
  */
 export function parseOpmlFeeds(opml) {
-  /** @type {{ feed: string, slug: string, title: string }[]} */
+  /** @type {{ feed: string, slug: string, title: string, retention?: "read" | "latest", keep?: number }[]} */
   const feeds = [];
   for (const match of opml.matchAll(/<outline\b[^>]*>/gi)) {
     const tag = match[0];
@@ -65,10 +68,17 @@ export function parseOpmlFeeds(opml) {
     const xmlUrl = /\bxmlUrl\s*=\s*["']([^"']*)["']/i.exec(tag)?.[1] ?? "";
     if (!xmlUrl || (type && type.toLowerCase() !== "rss")) continue;
     const title = /\btext\s*=\s*["']([^"']*)["']/i.exec(tag)?.[1] ?? "";
+    const retention =
+      /\bvolvelle:retention\s*=\s*["']([^"']*)["']/i.exec(tag)?.[1] ?? "";
+    const keepAttr =
+      /\bvolvelle:keep\s*=\s*["']([^"']*)["']/i.exec(tag)?.[1] ?? "";
+    const keep = Number.parseInt(keepAttr, 10);
     feeds.push({
       feed: xmlUrl,
       slug: feedSlug(title, xmlUrl),
       title,
+      ...(retention === "latest" || retention === "read" ? { retention } : {}),
+      ...(retention === "latest" && Number.isSafeInteger(keep) ? { keep } : {}),
     });
   }
   return feeds;

@@ -111,6 +111,22 @@ describe("fetch/ReadOpml", () => {
     assert.equal(feeds[0].slug, "marine");
   });
 
+  it("parses the volvelle retention attributes per feed (reader.md §3.2)", () => {
+    const feeds = parseOpmlFeeds(
+      `<opml><body>` +
+        `<outline type="rss" text="Headlines" xmlUrl="https://example.com/news.xml" volvelle:retention="latest" volvelle:keep="8"/>` +
+        `<outline type="rss" text="Essays" xmlUrl="https://example.com/essays.xml" volvelle:retention="read"/>` +
+        `<outline type="rss" text="Plain" xmlUrl="https://example.com/plain.xml"/>` +
+        `</body></opml>`,
+    );
+    assert.equal(feeds[0].retention, "latest");
+    assert.equal(feeds[0].keep, 8);
+    assert.equal(feeds[1].retention, "read");
+    assert.ok(!("keep" in feeds[1]));
+    assert.ok(!("retention" in feeds[2]));
+    assert.ok(!("keep" in feeds[2]));
+  });
+
   it("reports a missing subscription list with ERR_MISSING", async () => {
     const opml = createOpml({ fs: new MemoryFs() });
     /** @type {unknown[]} */
