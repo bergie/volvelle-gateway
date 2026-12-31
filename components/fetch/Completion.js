@@ -4,25 +4,55 @@
  *
  * Completion — reduces a settled fetch message into a spool completion
  * record for the origin route (`spool/in/fetch/`, docs/reader.md §9.1
- * "Inbound completions"). Terminal states:
+ * "Inbound completions") and closes the job's custody in the URL
+ * ledger (§4, §9.2). Terminal states:
  *
  * - `DONE` — stored in the pool; carries the object revision
  * - `REVERIFY` — upstream 304; the stored object stands unchanged
  * - `NEEDS_BROWSER` — the quality gate escalated; carries the reason
- * - `FAILED` — transport or guard failure; carries the first error
+ * - `TOMBSTONE` — every stage failed; the link is dead, custody closes
+ *   with the reason (§9.2 terminal resolution)
  *
- * The outport emits a plain record map (not an assembly message) so
- * mailbox/Publish can serialize it directly. The delivery contract for
- * real devices is content-sync (profiles/content-sync.md §4.1) plus the
- * platform notification contract — this spool completion is the
- * prototype's observable back-channel.
+ * DONE/REVERIFY write the pooled-object ledger row (priority 4),
+ * TOMBSTONE writes `TOMBSTONE:<reason>` (priority 9); NEEDS_BROWSER
+ * leaves the intake's PENDING row standing. The outport emits a plain
+ * record map (not an assembly message) so mailbox/Publish can
+ * serialize it directly.
  */
 
 // @ts-check
 import { Component } from "@noflo/assembly";
 
+import { NodeFs } from "../../lib/node-fs.js";
+import {
+  LEDGER_POOLS,
+  tombstoneReason,
+  writeLedgerRow,
+} from "../../lib/urlledger.js";
+
+/**
+ * The ledger target of a pooled object, by job kind.
+ *
+ * @param {string} kind
+ * @param {string} urlHash
+ * @returns {string}
+ */
+function pooledTarget(kind, urlHash) {
+  if (kind === "book") return `doc/${urlHash}/index.md`;
+  if (kind === "image") return `img/${urlHash}.pbm`;
+  if (kind === "catalog-search") return `opds/${urlHash}/page.md`;
+  return `web/${urlHash}/body.md`;
+}
+
 export class Completion extends Component {
-  constructor() {
+  /**
+   * The filesystem port backs the URL ledger writes (reader.md §4); it
+   * is injectable and graph runners must bind it explicitly — the
+   * discovered default would write the wrong tree.
+   *
+   * @param {{ fs?: import("../../lib/fs-port.js").FsPort }} [env]
+   */
+  constructor(env = {}) {
     super({
       description:
         "Reduce a settled fetch message into a spool completion record",
@@ -46,11 +76,13 @@ export class Completion extends Component {
         },
       },
     });
+    /** @type {import("../../lib/fs-port.js").FsPort} */
+    this.fs = env.fs ?? new NodeFs();
   }
 
   /**
    * The base class skips `relay` for messages that already carry
-   * errors — but a FAILED completion is exactly what this component
+   * errors — but a TOMBSTONE completion is exactly what this component
    * must emit, so the full Process API hook is used instead: no
    * validation gate, every settled message reduces to a record.
    *
@@ -78,6 +110,8 @@ export class Completion extends Component {
       url: /** @type {string} */ (msg.url),
     };
     const failures = /** @type {Error[]} */ (msg.errors ?? []);
+    const urlHash = typeof msg.url_hash === "string" ? msg.url_hash : "";
+    const kind = typeof msg.kind === "string" ? msg.kind : "article";
     if (/** @type {string} */ (msg.gate) === "needs-browser") {
       record.state = "NEEDS_BROWSER";
       record.reason = /** @type {string} */ (msg.gate_reason);
@@ -86,8 +120,13 @@ export class Completion extends Component {
       record.state = "REVERIFY";
       record.rev = pooled?.rev ?? "";
     } else if (failures.length > 0) {
-      record.state = "FAILED";
+      // All stages failed: the link is dead and custody closes (§9.2)
+      record.state = "TOMBSTONE";
       record.reason = failures[0].message;
+    } else if (/** @type {string} */ (msg.gate) === "failed") {
+      // Gate rejection after the archive fallback: same terminal shape
+      record.state = "TOMBSTONE";
+      record.reason = /** @type {string} */ (msg.gate_reason);
     } else {
       record.state = "DONE";
       record.rev = String(msg.revision ?? "");
@@ -95,22 +134,44 @@ export class Completion extends Component {
         record.path = msg.stored_path;
       }
     }
+    // Custody closure in the URL ledger (§4, §9.2): DONE/REVERIFY
+    // point at the pooled object, TOMBSTONE marks the dead link,
+    // NEEDS_BROWSER leaves the intake's PENDING row standing
+    if (urlHash !== "") {
+      if (record.state === "DONE" || record.state === "REVERIFY") {
+        writeLedgerRow(
+          this.fs,
+          urlHash,
+          LEDGER_POOLS.ARTICLE,
+          pooledTarget(kind, urlHash),
+        );
+      } else if (record.state === "TOMBSTONE") {
+        writeLedgerRow(
+          this.fs,
+          urlHash,
+          LEDGER_POOLS.TOMBSTONE,
+          `TOMBSTONE:${tombstoneReason(String(record.reason ?? ""))}`,
+        );
+      }
+    }
     output.sendDone({ out: msg, record });
   }
 }
 
 /**
+ * @param {{ fs?: import("../../lib/fs-port.js").FsPort }} [env]
  * @returns {Completion}
  */
-export function getComponent() {
-  return new Completion();
+export function getComponent(env = {}) {
+  return new Completion(env);
 }
 
 /**
  * Factory alias matching the env-injectable components' shape.
  *
+ * @param {{ fs?: import("../../lib/fs-port.js").FsPort }} [env]
  * @returns {Completion}
  */
-export function createComponent() {
-  return getComponent();
+export function createComponent(env = {}) {
+  return getComponent(env);
 }

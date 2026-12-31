@@ -29,7 +29,8 @@ Watch ERROR -> IN Drop(core/Drop)
 Watch EMPTY -> IN Drop(core/Drop)
 RecordToMsg OUT -> IN NormalizeUrl(volvelle-gateway/NormalizeUrl)
 NormalizeUrl OUT -> IN GuardUrl(volvelle-gateway/GuardUrl)
-GuardUrl OUT -> IN PoolLookup(volvelle-gateway/PoolLookup)
+GuardUrl OUT -> IN UrlMark(volvelle-gateway/UrlMark)
+UrlMark OUT -> IN PoolLookup(volvelle-gateway/PoolLookup)
 PoolLookup OUT -> IN RouteKind(fetch/RouteKind)
 RouteKind ARTICLE -> IN HttpFetch(volvelle-gateway/HttpFetch)
 RouteKind BOOK -> IN BookFetch(fetch/BookFetch)
@@ -50,6 +51,7 @@ Completion RECORD -> RECORD Publish(volvelle-gateway/Publish)
 'reader/fetch-status' -> SCHEMA Publish(volvelle-gateway/Publish)
 Publish ERROR -> IN Drop(core/Drop)
 Publish SENT -> IN Drop(core/Drop)
+UrlMark ERROR -> IN Drop(core/Drop)
 
 INPORT=Watch.POLL:POLL
 INPORT=NormalizeUrl.IN:INJECT

@@ -12,6 +12,7 @@ import { createComponent as createHttpFetch } from "../components/fetch/HttpFetc
 import { createComponent as createGate } from "../components/fetch/QualityGate.js";
 import { createComponent as createWayback } from "../components/fetch/WaybackFetch.js";
 import { createComponent as createPoolRegister } from "../components/store/PoolRegister.js";
+import { createComponent as createUrlMark } from "../components/store/UrlMark.js";
 import { parseGeminiHeader } from "../lib/gemini.js";
 import { parseNdbBytes } from "../lib/ndb.js";
 import { MemoryFs } from "./helpers.js";
@@ -727,7 +728,7 @@ describe("fetch/WaybackFetch", () => {
 });
 
 describe("fetch/Completion", () => {
-  const completion = createCompletion();
+  const completion = createCompletion({ fs: new MemoryFs() });
 
   /**
    * @param {Record<string, any>} msg
@@ -773,13 +774,83 @@ describe("fetch/Completion", () => {
     assert.equal(escalated.reason, "paywall");
   });
 
-  it("maps accumulated errors to FAILED with the first reason", async () => {
+  it("maps accumulated errors to TOMBSTONE with the first reason", async () => {
     const { record } = await run({
       errors: [new Error("fetch-failed: ENOTFOUND"), new Error("second")],
       url: "https://example.com/a",
       url_hash: "1a2b3c4d5e6f7a8b",
     });
-    assert.equal(record.state, "FAILED");
+    assert.equal(record.state, "TOMBSTONE");
     assert.equal(record.reason, "fetch-failed: ENOTFOUND");
+  });
+
+  it("closes custody in the ledger: DONE targets the pool, TOMBSTONE marks dead", async () => {
+    const fs = new MemoryFs();
+    const done = createCompletion({ fs });
+    await relay(done, {
+      errors: [],
+      url: "https://example.com/a",
+      url_hash: "1a2b3c4d5e6f7a8b",
+      gate: "pass",
+      revision: 1,
+      kind: "article",
+    });
+    const dead = createCompletion({ fs });
+    const { record } = await relay(dead, {
+      errors: [new Error("fetch-failed: HTTP 404")],
+      url: "https://example.com/dead",
+      url_hash: "9f8e7d6c5b4a3210",
+    });
+    assert.equal(record.state, "TOMBSTONE");
+    const ledger = new TextDecoder().decode(
+      /** @type {Uint8Array} */ (fs.read("var/cache/url.tsv")),
+    );
+    const rows = ledger.trim().split("\n");
+    assert.deepEqual(rows, [
+      "1a2b3c4d5e6f7a8b\t4\tweb/1a2b3c4d5e6f7a8b/body.md",
+      "9f8e7d6c5b4a3210\t9\tTOMBSTONE:fetch-failed:HTTP+404",
+    ]);
+  });
+
+  it("maps a gate rejection to TOMBSTONE with the gate reason", async () => {
+    const { record } = await run({
+      errors: [],
+      url: "https://example.com/gone",
+      url_hash: "1a2b3c4d5e6f7a8b",
+      gate: "failed",
+      gate_reason: "HTTP 410",
+    });
+    assert.equal(record.state, "TOMBSTONE");
+    assert.equal(record.reason, "HTTP 410");
+  });
+});
+
+describe("store/UrlMark", () => {
+  it("marks an accepted job PENDING and passes the message through", async () => {
+    const fs = new MemoryFs();
+    const mark = createUrlMark({ fs });
+    const msg = {
+      errors: [],
+      id: "19b4e02a77c1d804",
+      url: "https://example.com/a",
+      url_hash: "1a2b3c4d5e6f7a8b",
+    };
+    const { ...out } = await relay(mark, msg);
+    assert.equal(out.url, "https://example.com/a");
+    const ledger = new TextDecoder().decode(
+      /** @type {Uint8Array} */ (fs.read("var/cache/url.tsv")),
+    );
+    assert.equal(ledger, "1a2b3c4d5e6f7a8b\t8\tPENDING:19b4e02a77c1d804\n");
+  });
+
+  it("skips the ledger when the job carries no id", async () => {
+    const fs = new MemoryFs();
+    const mark = createUrlMark({ fs });
+    await relay(mark, {
+      errors: [],
+      url: "https://example.com/a",
+      url_hash: "1a2b3c4d5e6f7a8b",
+    });
+    assert.equal(fs.read("var/cache/url.tsv"), null);
   });
 });

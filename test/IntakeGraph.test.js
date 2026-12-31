@@ -12,6 +12,7 @@ import { describe, it } from "node:test";
 import { createNodeModulesRegistry, loadGraphFile } from "@noflo/loader-node";
 import * as noflo from "@noflo/noflo";
 import { createComponent as createBookFetch } from "../components/fetch/BookFetch.js";
+import { createComponent as createCompletion } from "../components/fetch/Completion.js";
 import { createComponent as createExtractBook } from "../components/fetch/ExtractBook.js";
 import { createComponent as createGuard } from "../components/fetch/GuardUrl.js";
 import { createComponent as createHttpFetch } from "../components/fetch/HttpFetch.js";
@@ -23,6 +24,7 @@ import { createComponent as createWatch } from "../components/mailbox/Watch.js";
 import { fnv1a64 } from "../components/NormalizeUrl.js";
 import { createComponent as createPoolLookup } from "../components/store/PoolLookup.js";
 import { createComponent as createPoolRegister } from "../components/store/PoolRegister.js";
+import { createComponent as createUrlMark } from "../components/store/UrlMark.js";
 import { parseMsgFile } from "../lib/msgfile.js";
 import { parseNdbBytes } from "../lib/ndb.js";
 import { makeOdyssey } from "./EpubFixture.js";
@@ -68,6 +70,12 @@ async function makeLoader(fs, addresses, transport, bookTransport = undefined) {
       createGuard({
         lookup: async () => addresses,
       }),
+  });
+  loader.registerComponent("volvelle-gateway", "UrlMark", {
+    getComponent: () => createUrlMark({ fs }),
+  });
+  loader.registerComponent("volvelle-gateway", "Completion", {
+    getComponent: () => createCompletion({ fs }),
   });
   loader.registerComponent("volvelle-gateway", "HttpFetch", {
     getComponent: () => createHttpFetch({ transport }),
@@ -521,7 +529,7 @@ describe("graphs/fetch-intake.fbp", () => {
       "test",
     );
     assert.ok(completion.ok);
-    assert.equal(completion.value.body.state, "FAILED");
+    assert.equal(completion.value.body.state, "TOMBSTONE");
     assert.match(String(completion.value.body.reason), /url-unsafe/);
   });
 });

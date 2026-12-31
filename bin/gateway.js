@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import { createNodeModulesRegistry, loadGraphFile } from "@noflo/loader-node";
 import * as noflo from "@noflo/noflo";
 import { createComponent as createBookFetch } from "../components/fetch/BookFetch.js";
+import { createComponent as createCompletion } from "../components/fetch/Completion.js";
 import { createComponent as createExtractBook } from "../components/fetch/ExtractBook.js";
 import { createComponent as createImageFetch } from "../components/fetch/ImageFetch.js";
 import { createComponent as createOpdsSearch } from "../components/fetch/OpdsSearch.js";
@@ -31,6 +32,7 @@ import { createComponent as createWatch } from "../components/mailbox/Watch.js";
 import { createComponent as createPoolLookup } from "../components/store/PoolLookup.js";
 import { createComponent as createPoolRegister } from "../components/store/PoolRegister.js";
 import { createComponent as createRefs } from "../components/store/RebuildRefs.js";
+import { createComponent as createUrlMark } from "../components/store/UrlMark.js";
 import { createComponent as createBuild } from "../components/sync/BuildBatch.js";
 import { createComponent as createDeliver } from "../components/sync/DeliverBatch.js";
 import { readConfig } from "../lib/config.js";
@@ -140,6 +142,12 @@ loader.registerComponent("fetch", "ReadOpml", {
 });
 loader.registerComponent("fetch", "RouteKind", {
   getComponent: () => createRouteKind({ fs }),
+});
+loader.registerComponent("volvelle-gateway", "UrlMark", {
+  getComponent: () => createUrlMark({ fs }),
+});
+loader.registerComponent("volvelle-gateway", "Completion", {
+  getComponent: () => createCompletion({ fs }),
 });
 loader.registerComponent("volvelle-gateway", "PoolLookup", {
   getComponent: () => createPoolLookup({ fs }),

@@ -146,7 +146,7 @@ The fetch line drains jobs from `spool/out/fetch/`. Write one job file per fetch
     kind: article
     --end--
 
-A job file must stay under 2048 bytes. The gateway deletes the job file when it processes it. It writes the outcome to `spool/in/fetch/00000001.msg` with a `state` of `DONE`, `REVERIFY`, `NEEDS_BROWSER`, or `FAILED`. Entries that the wallabag line defers enter this line through the graph injection input. They carry no completion notification, because no device waits for them.
+A job file must stay under 2048 bytes. The gateway deletes the job file when it processes it. It writes the outcome to `spool/in/fetch/00000001.msg` with a `state` of `DONE`, `REVERIFY`, `NEEDS_BROWSER`, or `TOMBSTONE`. A `TOMBSTONE` state closes custody on a dead link and carries the reason (reader.md §9.2). Entries that the wallabag line defers enter this line through the graph injection input. They carry no completion notification, because no device waits for them.
 
 The wallabag line reads no work list. You configure its accounts in `gateway.conf`. See the section "Configure Wallabag sync".
 
@@ -160,6 +160,9 @@ The wallabag line reads no work list. You configure its accounts in `gateway.con
     │   ├── out/fetch/         # device fetch jobs (input)
     │   └── in/fetch/          # completion records (output)
     ├── web/<url_hash>/        # pool objects: meta.ndb + body.md
+    ├── var/
+    │   └── cache/
+    │       └── url.tsv        # the URL ledger (reader.md §4)
     ├── books/<slug>.epub      # the book library (Class A)
     ├── doc/<url_hash>/        # pre-extracted book chapters: index.md + chNN.md
     ├── opds/<url_hash>/       # rendered catalog pages: page.md
@@ -176,6 +179,8 @@ The wallabag line reads no work list. You configure its accounts in `gateway.con
 
 The janitor deletes a pool object when no slot references it and no client pins it. The object must also be older than the grace window. The grace window is seven days. The gateway keeps the dedup identities. It does not deliver the same feed item twice.
 
+The URL ledger carries one row per known link: `<url_hash>⇥<prio>⇥<target_or_status>`, sorted by hash (reader.md §4). The intake marks an accepted job `PENDING` (priority 8). A settled fetch writes the pooled-object target (priority 4) or `TOMBSTONE:<reason>` (priority 9).
+
 ## Limits
 
 - The quality gate marks pages with a paywall or a bot challenge as `NEEDS_BROWSER`. The gateway does not run a browser. Jobs in the `NEEDS_BROWSER` state wait with a machine-readable reason.
@@ -184,7 +189,8 @@ The janitor deletes a pool object when no slot references it and no client pins 
 - The Gemini fetch leg speaks `gemini://` over TLS with strict certificate verification. A self-signed capsule fails until TOFU trust storage lands. The Gemini protocol has no conditional fetch, so every capsule fetch transfers the body.
 - The wallabag sync stores the content that the wallabag instance holds. It does not run the wallabag fetcher or the quality gate on that path. The sync deduplicates on the entry id and the content bytes, so a refetch that fills in content re-stores the entry.
 - A GitHub `blob` URL stores the GitHub page with the article. Use the `raw.githubusercontent.com` URL to store only the article.
-- Dead direct fetches (DNS/connection failure, HTTP 404/410) retry through the Wayback CDX API (reader.md §9.3 Stage 3). A snapshot miss keeps the `FAILED` state. The soft-404 redirect trigger is not detected yet.
+- Dead direct fetches (DNS/connection failure, HTTP 404/410) retry through the Wayback CDX API (reader.md §9.3 Stage 3). A snapshot miss closes the link as `TOMBSTONE`. The soft-404 redirect trigger is not detected yet.
+- The URL ledger is a prototype-grade whole-file rewrite per row. A production deployment can move it to an append-log with compaction.
 - The batch codec and the delivery path are prototype grade. Set real capability tokens before you operate a mesh.
 
 ## Further reading
