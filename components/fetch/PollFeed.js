@@ -323,11 +323,13 @@ export function createComponent(env = {}) {
         // url_hash (guid-only items) and title (untitled items) stay
         // absent instead of rejecting the whole slot
         const itemTitle = item.title.replace(/\s+/g, " ").trim();
+        const itemAuthor = item.author.replace(/\s+/g, " ").trim();
         newItems.push({
           cursor: String(cursor),
           guid_hash: freshItem.guidHash,
           ...(urlHash ? { url_hash: urlHash } : {}),
           ...(itemTitle ? { title: itemTitle } : {}),
+          ...(itemAuthor ? { author: itemAuthor } : {}),
           published: String(item.published || parseTimestamp("") || 0),
         });
         if (

@@ -25,6 +25,7 @@ describe("lib/feedxml.js", () => {
         `<link>https://example.com/short/abc</link>` +
         `<source:linkFull>https://example.com/post?utm_source=x</source:linkFull>` +
         `<guid>post-42</guid><pubDate>Mon, 30 Nov 2026 09:15:00 GMT</pubDate>` +
+        `<author>ed@example.com (Ed Byline)</author>` +
         `<source:markdown># Yanmar</source:markdown>` +
         `<description><![CDATA[<p>html body</p>]]></description></item>` +
         `</channel></rss>`,
@@ -37,9 +38,33 @@ describe("lib/feedxml.js", () => {
     assert.equal(item.link, "https://example.com/short/abc");
     assert.equal(item.linkFull, "https://example.com/post?utm_source=x");
     assert.equal(item.guid, "post-42");
+    assert.equal(item.author, "Ed Byline");
     assert.ok(item.published > 0);
     assert.equal(item.markdownBody, "# Yanmar");
     assert.equal(item.descriptionHtml, "<p>html body</p>");
+  });
+
+  it("falls back to dc:creator and the channel source:account for authors", () => {
+    const feed = parseFeed(
+      `<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/" ` +
+        `xmlns:source="https://source.scripting.com/"><channel>` +
+        `<title>Channel</title><source:account service="mastodon">@bergie@merveilles.town</source:account>` +
+        `<item><title>Creator item</title><dc:creator>Jane Creator</dc:creator></item>` +
+        `<item><title>Account item</title></item>` +
+        `</channel></rss>`,
+    );
+    assert.equal(feed.items[0].author, "Jane Creator");
+    assert.equal(feed.items[1].author, "@bergie@merveilles.town");
+  });
+
+  it("unwraps the Atom author person record to its name", () => {
+    const feed = parseFeed(
+      `<feed xmlns="http://www.w3.org/2005/Atom"><title>Atom</title>` +
+        `<entry><title>Entry</title>` +
+        `<author><name>Ada Lovelace</name><email>ada@example.com</email></author>` +
+        `<id>u1</id></entry></feed>`,
+    );
+    assert.equal(feed.items[0].author, "Ada Lovelace");
   });
 
   it("parses Atom entries with link href and content", () => {
@@ -151,6 +176,7 @@ describe("fetch/PollFeed", () => {
     const { transport } = feedTransport(
       rss(
         "<item><title>First</title><link>https://example.com/a</link><guid>a1</guid>" +
+          "<author>jane@example.com (Jane Doe)</author>" +
           "<source:markdown># A body</source:markdown></item>",
       ),
       { etag: '"f1"', "last-modified": "Wed, 01 Dec 2026 00:00:00 GMT" },
