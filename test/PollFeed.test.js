@@ -67,6 +67,53 @@ describe("lib/feedxml.js", () => {
     assert.equal(feed.items[0].author, "Ada Lovelace");
   });
 
+  it("parses a JSON Feed document", () => {
+    const feed = parseFeed(
+      JSON.stringify({
+        version: "https://jsonfeed.org/version/1.1",
+        title: "Json Feed",
+        feed_url: "https://example.com/feed.json",
+        authors: [{ name: "Feed Author" }],
+        items: [
+          {
+            id: 42,
+            url: "https://example.com/one",
+            title: "One",
+            content_html: "<p>html body</p>",
+            date_published: "2026-12-01T10:00:00Z",
+          },
+          {
+            id: "two",
+            title: "Two",
+            authors: [{ name: "Item Author" }],
+            content_text: "plain body",
+            date_modified: "2026-12-02T10:00:00Z",
+          },
+        ],
+      }),
+    );
+    assert.equal(feed.kind, "json");
+    assert.equal(feed.title, "Json Feed");
+    assert.equal(feed.selfUrl, "https://example.com/feed.json");
+    assert.equal(feed.items.length, 2);
+    assert.equal(feed.items[0].guid, "42");
+    assert.equal(feed.items[0].link, "https://example.com/one");
+    assert.equal(feed.items[0].author, "Feed Author");
+    assert.ok(feed.items[0].published > 0);
+    assert.equal(feed.items[0].descriptionHtml, "<p>html body</p>");
+    // content_text is plain text: the body stores verbatim, the §8.2
+    // conversion never runs (reader.md §9.4 fallback path)
+    assert.equal(feed.items[1].markdownBody, "plain body");
+    assert.equal(feed.items[1].author, "Item Author");
+    assert.ok(feed.items[1].published > 0);
+  });
+
+  it("returns an empty feed for a broken JSON body", () => {
+    const feed = parseFeed("{ not json");
+    assert.equal(feed.kind, "json");
+    assert.equal(feed.items.length, 0);
+  });
+
   it("parses Atom entries with link href and content", () => {
     const feed = parseFeed(
       `<feed xmlns="http://www.w3.org/2005/Atom"><title>Atom Feed</title>` +
