@@ -213,7 +213,32 @@ describe("sync/BuildBatch", () => {
     assert.match(sent.error?.[2], /not found/);
   });
 
-  it("rejects a non-feed slot name", async () => {
+  it("builds a wallabag slot with its item blocks", async () => {
+    const fs = new MemoryFs();
+    fs.write(
+      "slots/wallabag-main.ndb",
+      encoder.encode(
+        "slot=wallabag-main rev=1 base=https://wallabag.example.org\ncursor=1 guid_hash=bb url_hash=2222222222222222 title=Captured published=1\n",
+      ),
+    );
+    fs.write(
+      "items/wallabag-main/00000001.ndb",
+      encoder.encode(
+        "cursor=1 guid_hash=bb url_hash=2222222222222222 title=Captured published=1\n",
+      ),
+    );
+    const sent = await build(fs, { slot: "wallabag-main" });
+    assert.equal(sent.error, undefined);
+    const parsed = parseBatch(sent.payload, "test");
+    assert.ok(parsed.ok);
+    assert.deepEqual(
+      parsed.value.blocks.map((block) => block.kind),
+      ["slot", "item"],
+    );
+    assert.deepEqual(parsed.value.refs, [["wallabag-main", "2222222222222222"]]);
+  });
+
+  it("rejects a non-index slot name", async () => {
     const sent = await build(new MemoryFs(), { slot: "weather" });
     assert.deepEqual(sent.error?.[0], 2);
   });

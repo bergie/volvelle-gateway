@@ -71,13 +71,15 @@ export function createComponent(env = {}) {
       if (!input.hasData("build")) return;
       input.getData("build");
       const slot = input.hasData("slot") ? input.getData("slot") : "";
+      // Index-slot families: feed-<slug> (reader.md §9.4) and
+      // wallabag-<name> (reader.md §9 proactive ingest)
       if (
         typeof slot !== "string" ||
-        !slot.startsWith("feed-") ||
+        !(slot.startsWith("feed-") || slot.startsWith("wallabag-")) ||
         slot.includes("/")
       ) {
         output.sendDone({
-          error: [2, "sync/BuildBatch", "slot must be a feed-<slug> name"],
+          error: [2, "sync/BuildBatch", "slot must be a feed-<slug> or wallabag-<name> name"],
         });
         return;
       }
@@ -100,6 +102,10 @@ export function createComponent(env = {}) {
         return;
       }
       const header = records.value[0] ?? {};
+      // The item directory mirrors the slot prefix: feed-<slug> keeps
+      // items/<slug>, every other index slot (wallabag-<name>, §9)
+      // stores its rows under items/<slot>
+      const itemsDir = slot.startsWith("feed-") ? slot.slice(5) : slot;
       /** @type {Parameters<typeof serializeBatch>[0]["blocks"]} */
       const blocks = [
         {
@@ -113,7 +119,7 @@ export function createComponent(env = {}) {
       for (const row of records.value.slice(1)) {
         if (!row.cursor || !row.guid_hash) continue;
         const itemBytes = fs.read(
-          `items/${slot.slice(5)}/${row.cursor.padStart(8, "0")}.ndb`,
+          `items/${itemsDir}/${row.cursor.padStart(8, "0")}.ndb`,
         );
         if (itemBytes === null) continue;
         blocks.push({
