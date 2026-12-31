@@ -71,6 +71,8 @@ export function createComponent(env = {}) {
           typeof msg.source_url === "string" ? msg.source_url : undefined,
         fetched_url:
           typeof msg.fetched_url === "string" ? msg.fetched_url : undefined,
+        archive_date:
+          typeof msg.archive_date === "string" ? msg.archive_date : undefined,
         body: msg.body,
         kind: typeof msg.kind === "string" ? msg.kind : "article",
         etag: typeof msg.resp_etag === "string" ? msg.resp_etag : undefined,

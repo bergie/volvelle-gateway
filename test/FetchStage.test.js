@@ -10,6 +10,7 @@ import { createComponent as createCompletion } from "../components/fetch/Complet
 import { getComponent as createHtmlToMarkdown } from "../components/fetch/HtmlToMarkdown.js";
 import { createComponent as createHttpFetch } from "../components/fetch/HttpFetch.js";
 import { createComponent as createGate } from "../components/fetch/QualityGate.js";
+import { createComponent as createWayback } from "../components/fetch/WaybackFetch.js";
 import { createComponent as createPoolRegister } from "../components/store/PoolRegister.js";
 import { parseGeminiHeader } from "../lib/gemini.js";
 import { parseNdbBytes } from "../lib/ndb.js";
@@ -520,6 +521,208 @@ describe("fetch/HttpFetch gemini leg", () => {
       meta: "https://example.org",
     });
     assert.equal(parseGeminiHeader("not a header\r\n"), null);
+  });
+});
+
+describe("fetch/WaybackFetch", () => {
+  const CDX_ROWS = JSON.stringify([
+    [
+      "urlkey",
+      "timestamp",
+      "original",
+      "mimetype",
+      "statuscode",
+      "digest",
+      "length",
+    ],
+    [
+      "example_org",
+      "20250601000000",
+      "https://example.com/dead-article",
+      "text/html",
+      "200",
+      "abc",
+      "123",
+    ],
+  ]);
+  const SNAPSHOT_HTML =
+    "<html><head><title>Archived</title></head><body><p>The archived article text lives here, long enough to satisfy the reader.</p></body></html>";
+
+  /**
+   * Drive one message through the recovery chain: gate, wayback,
+   * retry gate, conversion. Returns the settled message.
+   *
+   * @param {Record<string, any>} msg
+   * @param {(url: string) => Promise<{ status: number, headers: Record<string, string>, body: string }>} archiveTransport
+   * @returns {Promise<Record<string, any>>}
+   */
+  async function recover(msg, archiveTransport) {
+    const gate1 = await relay(createGate(), msg);
+    const wayback = createWayback({
+      lookup: async () => ["93.184.216.34"],
+      transport: archiveTransport,
+    });
+    const recovered = await relay(wayback, gate1);
+    const gate2 = await relay(createGate(), recovered);
+    return relay(createHtmlToMarkdown(), gate2);
+  }
+
+  it("retries a 404 through the archive and lands the snapshot", async () => {
+    /** @type {string[]} */
+    const calls = [];
+    const http = createHttpFetch({
+      transport: async () => ({ status: 404, headers: {}, body: "" }),
+      lookup: async () => ["93.184.216.34"],
+    });
+    const msg = await relay(http, {
+      errors: [],
+      url: "https://example.com/dead-article",
+      url_hash: "h404",
+      kind: "article",
+      from_date: "2025-05-01",
+    });
+    const converted = await recover(
+      msg,
+      /** @type {(url: string) => Promise<{ status: number, headers: Record<string, string>, body: string }>} */ (
+        async (url) => {
+          calls.push(url);
+          if (url.includes("/cdx/search/cdx")) {
+            return { status: 200, headers: {}, body: CDX_ROWS };
+          }
+          return {
+            status: 200,
+            headers: { "content-type": "text/html" },
+            body: SNAPSHOT_HTML,
+          };
+        }
+      ),
+    );
+    assert.equal(calls.length, 2);
+    assert.match(calls[0], /closest=/);
+    assert.match(calls[1], /web\/20250601000000id_\//);
+    assert.equal(converted.gate, "pass");
+    assert.match(converted.body, /archived article text/);
+  });
+
+  it("prefers a live alternate Markdown copy over the snapshot HTML", async () => {
+    const http = createHttpFetch({
+      transport: async () => ({ status: 404, headers: {}, body: "" }),
+      lookup: async () => ["93.184.216.34"],
+    });
+    const msg = await relay(http, {
+      errors: [],
+      url: "https://example.com/dead-article",
+      url_hash: "h404md",
+      kind: "article",
+      from_date: "2025-05-01",
+    });
+    const snapshotWithLink =
+      '<html><head><link rel="alternate" type="text/markdown" href="original.md"></head><body>stub</body></html>';
+    const converted = await recover(
+      msg,
+      /** @type {(url: string) => Promise<{ status: number, headers: Record<string, string>, body: string }>} */ (
+        async (url) => {
+          if (url.includes("/cdx/search/cdx")) {
+            return { status: 200, headers: {}, body: CDX_ROWS };
+          }
+          if (url.endsWith("original.md")) {
+            return {
+              status: 200,
+              headers: { "content-type": "text/markdown" },
+              body: "# Lossless archive copy",
+            };
+          }
+          return {
+            status: 200,
+            headers: { "content-type": "text/html" },
+            body: snapshotWithLink,
+          };
+        }
+      ),
+    );
+    assert.equal(converted.body_kind, "markdown");
+    assert.equal(converted.fetched_url, "https://example.com/original.md");
+    assert.equal(converted.archive_date, "20250601000000");
+    assert.match(converted.body, /Lossless archive copy/);
+  });
+
+  it("leaves the failure untouched when the archive has no snapshot", async () => {
+    const http = createHttpFetch({
+      transport: async () => ({ status: 404, headers: {}, body: "" }),
+      lookup: async () => ["93.184.216.34"],
+    });
+    const msg = await relay(http, {
+      errors: [],
+      url: "https://example.com/never-archived",
+      url_hash: "hnone",
+      kind: "article",
+    });
+    const gate1 = await relay(createGate(), msg);
+    assert.equal(gate1.gate, "failed");
+    const wayback = createWayback({
+      lookup: async () => ["93.184.216.34"],
+      transport: async () => ({
+        status: 200,
+        headers: {},
+        body: JSON.stringify([]),
+      }),
+    });
+    const after = await relay(wayback, gate1);
+    assert.equal(after.gate, "failed");
+    assert.equal(after.gate_reason, "HTTP 404");
+  });
+
+  it("does not retry challenges, paywalls, or SSRF refusals", async () => {
+    let calls = 0;
+    const wayback = createWayback({
+      transport: async () => {
+        calls += 1;
+        return { status: 200, headers: {}, body: "[]" };
+      },
+    });
+    const challenge = await relay(wayback, {
+      errors: [],
+      url: "https://example.com/walled",
+      gate: "needs-browser",
+      gate_reason: "challenge",
+    });
+    assert.equal(challenge.gate, "needs-browser");
+    const refused = await relay(wayback, {
+      errors: [
+        new Error("url-unsafe: localhost resolves to 127.0.0.1 (loopback)"),
+      ],
+      url: "https://example.com/scan",
+    });
+    assert.equal(refused.errors.length, 1);
+    assert.equal(calls, 0);
+  });
+
+  it("keeps a transport failure when the snapshot fetch dies", async () => {
+    const http = createHttpFetch({
+      transport: async () => {
+        throw new Error("fetch-failed: getaddrinfo ENOTFOUND");
+      },
+      lookup: async () => ["93.184.216.34"],
+    });
+    const msg = await relay(http, {
+      errors: [],
+      url: "https://example.com/ghost",
+      url_hash: "hghost",
+      kind: "article",
+    });
+    assert.equal(msg.errors.length, 1);
+    const wayback = createWayback({
+      lookup: async () => ["93.184.216.34"],
+      transport: async (url) => {
+        if (url.includes("/cdx/search/cdx")) {
+          return { status: 200, headers: {}, body: CDX_ROWS };
+        }
+        throw new Error("fetch-failed: archive unreachable");
+      },
+    });
+    const after = await relay(wayback, msg);
+    assert.equal(after.errors.length, 1);
+    assert.match(after.errors[0].message, /getaddrinfo/);
   });
 });
 

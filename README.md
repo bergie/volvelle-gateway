@@ -184,6 +184,7 @@ The janitor deletes a pool object when no slot references it and no client pins 
 - The Gemini fetch leg speaks `gemini://` over TLS with strict certificate verification. A self-signed capsule fails until TOFU trust storage lands. The Gemini protocol has no conditional fetch, so every capsule fetch transfers the body.
 - The wallabag sync stores the content that the wallabag instance holds. It does not run the wallabag fetcher or the quality gate on that path. The sync deduplicates on the entry id and the content bytes, so a refetch that fills in content re-stores the entry.
 - A GitHub `blob` URL stores the GitHub page with the article. Use the `raw.githubusercontent.com` URL to store only the article.
+- Dead direct fetches (DNS/connection failure, HTTP 404/410) retry through the Wayback CDX API (reader.md §9.3 Stage 3). A snapshot miss keeps the `FAILED` state. The soft-404 redirect trigger is not detected yet.
 - The batch codec and the delivery path are prototype grade. Set real capability tokens before you operate a mesh.
 
 ## Further reading

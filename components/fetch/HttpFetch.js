@@ -68,7 +68,7 @@ const FETCH_TIMEOUT_MS = 30000;
  * @param {string} html
  * @returns {string | null}
  */
-function findAlternateMarkdown(html) {
+export function findAlternateMarkdown(html) {
   const linkPattern = /<link\b[^>]*>/gi;
   for (const match of html.matchAll(linkPattern)) {
     const tag = match[0];
